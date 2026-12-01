@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {buildActivityQuery,combinedActivity,cursorDecode,categories} from './wayforward-main-activity.js';
+import {installMainClients} from './wayforward-main-clients.js';
+let n=0;const check=async(label,fn)=>{await fn();console.log('PASS',label);n++;};
+const routes=new Map(),app={get:(path,...f)=>routes.set(path,f),post:()=>{}},origin=(q,r,n)=>n();
+let calls=[],exists=true;const page=Array.from({length:51},(_,i)=>({src:2,category:'Client Master',event_id:String(100-i),created_at:new Date('2026-11-27T13:48:33Z'),cursor_time:'2026-11-27 13:48:33',action:'UPDATED',actor:'Admin',detail:'{"summary":"Saved"}'}));
+const pool={async execute(sql,args){assert.equal((sql.match(/\?/g)||[]).length,args.length);calls.push({sql,args});if(sql.startsWith('SELECT id FROM wf_master_clients'))return [exists?[{id:1}]:[]];return [page];}};
+installMainClients(app,pool,origin);
+async function invoke(user,query){const req={wfUser:user,query},res={code:200,data:null,status(x){this.code=x;return this},json(x){this.data=x;return this}};const f=routes.get('/api/wayforward/main/clients/activity');let i=0;const next=()=>f[i++]?.(req,res,next);await next();return res;}
+const admin={role:'ADMIN'};
+await check('Authentication required',async()=>{calls=[];assert.equal((await invoke(null,{id:'1'})).code,401);assert.equal(calls.length,0)});
+await check('Existing client admin permission enforced',async()=>{calls=[];assert.equal((await invoke({role:'EMPLOYEE'},{id:'1'})).code,403);assert.equal(calls.length,0)});
+await check('Invalid client ID rejected',async()=>{calls=[];assert.equal((await invoke(admin,{id:'1 OR 1=1'})).code,400);assert.equal(calls.length,0)});
+await check('Unknown client rejected',async()=>{exists=false;assert.equal((await invoke(admin,{id:'1'})).code,404);exists=true});
+await check('Invalid category rejected',async()=>assert.equal((await invoke(admin,{id:'1',category:'Other'})).code,400));
+await check('Invalid cursor rejected',async()=>assert.equal((await invoke(admin,{id:'1',cursor:'bad!'})).code,400));
+await check('All seven filters parameterized',()=>{for(const c of categories){const q=buildActivityQuery('1',c,null);assert.equal(q.args.length,c==='All'?1:2);assert.equal((q.sql.match(/\?/g)||[]).length,q.args.length);assert.ok(q.sql.includes('LIMIT 51'));}});
+await check('Page limited to 50; next cursor is last displayed record',async()=>{const r=await invoke(admin,{id:'1'});assert.equal(r.data.rows.length,50);assert.deepEqual(cursorDecode(r.data.next),['2026-11-27 13:48:33',2,'51']);assert.deepEqual(r.data.rows[0].detail,{summary:'Saved'});assert.equal(r.data.rows[0].cursor_time,undefined);});
+await check('Next page keyset bound to query and client',async()=>{const r=await invoke(admin,{id:'1'});calls=[];await invoke(admin,{id:'2',category:'Jobs',cursor:r.data.next});assert.deepEqual(calls.at(-1).args,['2','Jobs','2026-11-27 13:48:33',2,'51']);});
+await check('Job and billing scopes honor permanent client and partner exclusions',()=>{const {sql}=buildActivityQuery('1','All',null);assert.ok(sql.includes('COALESCE(r.client_id,d.client_master_id,n.master_id)'));assert.ok(sql.includes('NOT EXISTS(SELECT 1 FROM wf_main_bill_parties'));assert.ok(sql.includes('p.active=1'));assert.ok(sql.includes('a.mobile IN (SELECT mobile FROM comm_links)'));});
+await check('Audit reader performs no writes',()=>{const {sql}=buildActivityQuery('1','All',null);assert.ok(!/\b(INSERT INTO|UPDATE\s+wf_|DELETE FROM|DROP TABLE|ALTER TABLE)\b/i.test(sql));});
+console.log(`TOTAL ${n} targeted mock checks passed; no live MySQL/browser testing.`);

@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {seedCatalogue,catalogue} from './service-catalogue.js';
+import {validate,installMainMasters} from './wayforward-main-masters.js';
+const records=[], audits=[];let next=1;
+const conn={async execute(sql,args){assert.equal((sql.match(/\?/g)||[]).length,args.length);if(sql.startsWith('SELECT'))return [records.filter(r=>r.kind===args[0]&&(sql.includes('AND name=?')?r.name===args[1]:r.code===args[1]))];if(sql.startsWith('INSERT INTO wf_main_masters(')){const [kind,code,name,config,active,actor]=args;records.push({id:next++,kind,code,name,config,active,actor});return [{insertId:next-1}];}if(sql.startsWith('INSERT INTO wf_main_master_audit')){audits.push(args);return [{affectedRows:1}];}throw Error(sql);}};
+assert.equal(catalogue.length,17);assert.equal(new Set(catalogue.map(x=>x[0])).size,17);
+const first=await seedCatalogue(conn,'test',validate);assert.equal(first.created.length,17);assert.equal(audits.length,records.length);assert.equal(first.existing.length,0);
+const before=JSON.stringify(records), count=audits.length;const second=await seedCatalogue(conn,'test',validate);assert.equal(second.created.length,0);assert.equal(second.existing.length,17);assert.equal(JSON.stringify(records),before);assert.equal(audits.length,count);
+const s=records.find(r=>r.kind==='SERVICE');s.active=0;s.name='Office customised';await seedCatalogue(conn,'test',validate);assert.equal(s.active,0);assert.equal(s.name,'Office customised');
+records.find(r=>r.kind==='CYCLE'&&r.code==='MONTHLY').active=0;await assert.rejects(seedCatalogue(conn,'test',validate),{status:409});
+const routes=new Map();installMainMasters({get(){},post(p,...f){routes.set(p,f)}},{},(q,r,n)=>n());const chain=routes.get('/api/wayforward/main/masters/seed-services');const res={code:200,status(c){this.code=c;return this},json(){}};chain[1]({wfUser:{role:'EMPLOYEE'}},res,()=>assert.fail('Unauthorized seed'));assert.equal(res.code,403);
+console.log('PASS 17 valid definitions, unique codes, dependency creation, audit creation, repeat safety, existing record preservation, inactive dependency rejection, employee denial.');

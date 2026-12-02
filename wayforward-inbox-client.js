@@ -210,7 +210,7 @@ function renderMessages(rows){
   const bubble=document.createElement('div');bubble.className='bubble '+(m.direction==='outbound'?'outbound':'inbound');
   bubble.textContent=m.body_text||'('+m.message_type+' message)';
   window.WF4D?.attachment(bubble,m);
-  const small=document.createElement('small');small.textContent=displayTime(m.created_at)+' · '+(m.delivery_status||'');bubble.append(small);
+  const small=document.createElement('small');small.textContent=displayTime(m.created_at)+' · '+(m.delivery_status||'')+(m.message_source==='MOBILE_APP'?' · WhatsApp mobile':'');bubble.append(small);
   if(m.direction==='inbound'){
    bubble.dataset.wfMessageId=String(m.id);
    const readLine=document.createElement('div');readLine.className='wf3f-readers';readLine.dataset.wfReaders=String(m.id);readLine.textContent='Read by: —';bubble.append(readLine);

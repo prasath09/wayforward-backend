@@ -229,7 +229,7 @@ export function installWayforwardCRM(app,pool){
   if((u.role==='EMPLOYEE'?employeeAllowed:teamAllowed).has(url))return next();
   return res.status(403).json({ok:false,message:'This action requires Admin access.'});
  });
- installCoexistence(app,pool,auth);
+ installCoexistence(app,pool,auth,postOrigin);
  installMainMasters(app,pool,postOrigin);
  installMainClients(app,pool,postOrigin);
  installMainSubscriptions(app,pool,postOrigin);
@@ -299,22 +299,22 @@ export function installWayforwardCRM(app,pool){
    await ensureSchema(pool);
    // The *test number* is shared. Textile and audit-office metadata are never joined or copied.
    const [rows]=await pool.query(`SELECT m.mobile,MAX(m.id) latest_id,MAX(m.created_at) last_at,
-    (SELECT x.body_text FROM whatsapp_messages x WHERE x.mobile=m.mobile ORDER BY x.id DESC LIMIT 1) last_text,
+    (SELECT x.body_text FROM whatsapp_messages x WHERE x.mobile=m.mobile ORDER BY x.created_at DESC,x.id DESC LIMIT 1) last_text,
     COALESCE(w.client_name,'') client_name,COALESCE(w.service,'') service,
     COALESCE(w.assigned_to,'') assigned_to,COALESCE(w.stage,'ENQUIRY') stage,
     COALESCE(w.conversation_state,'OPEN') conversation_state,
     w.next_followup, SUM(CASE WHEN m.direction='inbound' AND m.id>COALESCE(w.last_read_id,0) THEN 1 ELSE 0 END) unread
     FROM whatsapp_messages m LEFT JOIN wf_clients w ON w.mobile=m.mobile
     GROUP BY m.mobile,w.client_name,w.service,w.assigned_to,w.stage,w.conversation_state,w.next_followup,w.last_read_id
-    ORDER BY latest_id DESC LIMIT 200`);
+    ORDER BY last_at DESC,latest_id DESC LIMIT 200`);
    res.json({ok:true,rows});
   }catch(e){error(res,e,'Could not list Wayforward conversations.');}
  });
  app.get(base+'/thread/:mobile',auth,testOnly,async(req,res)=>{
   const mobile=digits(req.params.mobile);if(!okMobile(mobile))return res.status(400).json({ok:false,message:'Invalid mobile.'});
   try{await ensureSchema(pool);
-   await ensure4D(pool);
-   const [rows]=await pool.execute('SELECT m.id,m.direction,m.mobile,m.message_type,m.body_text,m.delivery_status,m.created_at,f.id media_id,f.filename media_filename,f.mime media_mime,f.status media_status,f.byte_size media_byte_size FROM whatsapp_messages m LEFT JOIN wf_media4d f ON f.wa_message_id=m.wa_message_id COLLATE utf8mb4_bin WHERE m.mobile=? ORDER BY m.id DESC LIMIT 150',[mobile]);
+   await ensure4D(pool);await ensure4C(pool);
+   const [rows]=await pool.execute('SELECT m.id,m.direction,m.mobile,m.message_type,m.body_text,m.delivery_status,m.created_at,a.source message_source,f.id media_id,f.filename media_filename,f.mime media_mime,f.status media_status,f.byte_size media_byte_size FROM whatsapp_messages m LEFT JOIN wf_reply_audit a ON a.wa_message_id=m.wa_message_id COLLATE utf8mb4_bin AND a.mobile=m.mobile LEFT JOIN wf_media4d f ON f.wa_message_id=m.wa_message_id COLLATE utf8mb4_bin WHERE m.mobile=? ORDER BY m.created_at DESC,m.id DESC LIMIT 150',[mobile]);
    const [notes]=await pool.execute('SELECT id,note_text,author,created_at FROM wf_internal_notes WHERE mobile=? ORDER BY id DESC LIMIT 50',[mobile]);
    const [[client]]=await pool.execute('SELECT * FROM wf_clients WHERE mobile=?',[mobile]);
    const [[last]]=await pool.execute("SELECT MAX(created_at) last_at FROM whatsapp_messages WHERE mobile=? AND direction='inbound'",[mobile]);

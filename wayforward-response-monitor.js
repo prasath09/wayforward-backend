@@ -81,10 +81,10 @@ async function pending(pool,settings){
  LEFT JOIN wf_clients c ON c.mobile=m.mobile
  LEFT JOIN wf_response_state rs ON rs.mobile=m.mobile
  WHERE m.direction='inbound'
- AND m.id>GREATEST(
-   COALESCE(rs.resolved_through_id,0),
-   COALESCE((SELECT MAX(o.id) FROM whatsapp_messages o WHERE o.mobile=m.mobile
-     AND o.direction='outbound' AND o.delivery_status IN ('accepted','sent','delivered','read')),0))
+ AND m.id>COALESCE(rs.resolved_through_id,0)
+ AND NOT EXISTS (SELECT 1 FROM whatsapp_messages o WHERE o.mobile=m.mobile
+     AND o.direction='outbound' AND o.delivery_status IN ('accepted','sent','delivered','read')
+     AND (o.created_at>m.created_at OR (o.created_at=m.created_at AND o.id>m.id)))
  GROUP BY m.mobile,c.client_name,c.assigned_to,c.last_read_id,rs.snoozed_until
  ORDER BY first_at ASC LIMIT 500`);
  return rows.map(x=>{

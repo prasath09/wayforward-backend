@@ -1,0 +1,120 @@
+PASS Meta recipient, direction, timestamp normalization
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 1,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Valid mobile echo captured and projected
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: false,
+  normalized: 1,
+  inserted: 0,
+  duplicate: 1,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Duplicate preserves read status and audit
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 1,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Mobile media queued for correct recipient
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'storage_failed',
+  code: 'ER_TEST'
+}
+PASS Media error rolls back event and message
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 1,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Retry persists after rollback
+[WF COEXISTENCE] { field: 'smb_message_echoes', outcome: 'waba_mismatch' }
+[WF COEXISTENCE] { field: 'smb_message_echoes', outcome: 'phone_id_mismatch' }
+[WF COEXISTENCE] { field: 'smb_message_echoes', outcome: 'capture_disabled' }
+PASS Wrong WABA, wrong phone, disabled capture rejected
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 0,
+  duplicate: 0,
+  unsupported: 1,
+  conflict: 0
+}
+PASS Unsupported revoke captured but not displayed as new message
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 0,
+  inserted: 0,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Invalid timestamp excluded
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'replay_complete',
+  inserted: 1,
+  duplicate: 3,
+  unsupported: 1,
+  conflict: 0
+}
+PASS Admin replay recovers previously captured message
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'replay_complete',
+  inserted: 0,
+  duplicate: 4,
+  unsupported: 1,
+  conflict: 0
+}
+PASS Replay idempotent
+PASS Replay uses origin and session middleware
+PASS Replay rejects employee
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 0,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 1
+}
+PASS Conflicting existing row not overwritten or attributed
+[WF COEXISTENCE] {
+  field: 'history',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 0,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS History remains capture-only
+15 checks passed; 18 committed fixture transactions.

@@ -103,11 +103,12 @@ export function installWhatsApp(app,pool) {
     let payload;
     try { payload=JSON.parse(body.toString('utf8')); } catch { console.warn('[WhatsApp WEBHOOK] rejected: invalid JSON'); return res.sendStatus(400); }
     try {
+      if(payload?.sample?.field==='smb_message_echoes')console.info('[WF COEXISTENCE]',{field:'smb_message_echoes',outcome:'dashboard_sample_not_projected'});
       // Message IDs are unique, so duplicate webhook retries are safe.
       // Do not mark a webhook processed before its messages are persisted.
       await handleWebhook(pool,payload);
       res.sendStatus(200);
-    } catch(e) { console.error('WhatsApp webhook:',e); res.sendStatus(500); }
+    } catch(e) { console.error('WhatsApp webhook failed:',e.code||'UNKNOWN'); res.sendStatus(500); }
   });
 
   app.get('/api/whatsapp/status',adminOnly,(_req,res)=>res.json({

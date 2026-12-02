@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {isTest,isProduction,messagingEnabled,recipientAllowed,windowOpen,productionConsent} from './wayforward-messaging-mode.js';
+import {installWayforwardCRM} from './wayforward-crm.js';
+const allowed='919000000001',customer='919000000002';
+Object.assign(process.env,{WHATSAPP_MODE:'test',WHATSAPP_TEST_RECIPIENTS:allowed,WHATSAPP_PHONE_NUMBER_ID:'1234',WHATSAPP_WABA_ID:'5678',WHATSAPP_ACCESS_TOKEN:'mock-only',WHATSAPP_GRAPH_VERSION:'v25.0'});
+let n=0;function pass(s){n++;console.log('PASS '+s)}
+assert(isTest()&&messagingEnabled()&&recipientAllowed(allowed)&&!recipientAllowed(customer));pass('Test mode retains allowlist');
+process.env.WHATSAPP_MODE='production';process.env.WHATSAPP_TEST_RECIPIENTS='';assert(isProduction()&&messagingEnabled()&&recipientAllowed(customer)&&!recipientAllowed('abc'));pass('Production permits valid non-allowlisted recipient');
+for(const mode of ['true','disabled','','live','typo']){process.env.WHATSAPP_MODE=mode;assert(!messagingEnabled()&&!recipientAllowed(allowed));}pass('Invalid modes fail closed');
+assert(windowOpen(new Date(Date.now()-1000)));assert(!windowOpen(new Date(Date.now()-23*3600000)));assert(!windowOpen(new Date(Date.now()+1000)));assert(!windowOpen('invalid'));pass('Conservative 23-hour window rejects stale, future and invalid dates');
+let consent=1, partner=false, expired=false, assigned=true, approved=true, calls=[],sqls=[];
+process.env.WHATSAPP_MODE='production';
+const pool={async query(sql){sqls.push(sql);return [[]]},async execute(sql,args=[]){sqls.push(sql);if(sql.includes('SELECT master_id FROM wf_master_contacts'))return [[{master_id:1}]];if(sql.includes('COUNT(*) n FROM wf_main_partner_clients'))return [[{n:partner?1:0}]];if(sql.includes('SELECT t.id FROM wf_job_details'))return [assigned?[{id:1}]:[]];if(sql.includes('SELECT opted_in FROM wf_template_consent'))return [consent===null?[]:[{opted_in:consent}]];if(sql.includes('MAX(created_at)'))return [[{last_at:new Date(Date.now()-(expired?25*3600000:1000))}]];return [{affectedRows:1,insertId:1}];},async getConnection(){return {...pool,async beginTransaction(){},async commit(){},async rollback(){},release(){}}}};
+assert(await productionConsent(pool,customer));consent=0;assert(!await productionConsent(pool,customer));consent=null;assert(!await productionConsent(pool,customer));consent=1;pass('Production consent missing/withdrawn rejected');
+// Register actual route handlers, suppress background timers only in this fixture.
+const routes=new Map(),app={use(){},get(path,...h){routes.set('GET '+path,h)},post(path,...h){routes.set('POST '+path,h)}};
+const si=globalThis.setImmediate,st=globalThis.setInterval;globalThis.setImmediate=()=>({});globalThis.setInterval=()=>({unref(){}});try{installWayforwardCRM(app,pool)}finally{globalThis.setImmediate=si;globalThis.setInterval=st}
+const mockResp=()=>({code:200,status(c){this.code=c;return this},json(b){this.body=b;return this},set(){return this}});
+let reply=routes.get('POST /api/wayforward/reply'),template=routes.get('POST /api/wayforward/template-send'),media=routes.get('POST /api/wayforward/phase3/4d/send');
+assert(reply&&template&&media);const modeGuard=reply.at(-2);let next=false;modeGuard({},mockResp(),()=>next=true);assert(next);process.env.WHATSAPP_MODE='true';const blocked=mockResp();modeGuard({},blocked,()=>assert.fail());assert.equal(blocked.code,403);process.env.WHATSAPP_MODE='production';pass('Actual CRM mode middleware permits production and blocks unknown values');
+const auth=reply[1],unauth=mockResp();auth({headers:{}},unauth,()=>assert.fail());assert.equal(unauth.code,401);pass('Actual route retains session authentication');
+globalThis.fetch=async(url,opt)=>{calls.push({url,opt});if(url.includes('message_templates?'))return new Response(JSON.stringify({data:[{name:'sample',status:approved?'APPROVED':'PENDING',language:'en_US',category:'UTILITY',components:[{type:'BODY',text:'Hello {{1}}'}]}]}));if(url.endsWith('/media'))return new Response(JSON.stringify({id:'123'}));return new Response(JSON.stringify({messages:[{id:'wamid.mock.'+calls.length}]}));};
+const req=(body,role='ADMIN')=>({body,wfUser:{id:1,role,username:'mock',displayName:'Mock'}});
+const run=async(h,body,role)=>{calls=[];const r=mockResp();await h.at(-1)(req(body,role),r);return r};
+assert.equal((await run(reply,{mobile:customer,text:'hello'})).body.ok,true);assert.equal(calls.length,1);assert.equal(JSON.parse(calls[0].opt.body).to,customer);pass('Actual production text route sends non-allowlisted opted-in customer');
+for(const c of [0,null]){consent=c;assert.equal((await run(reply,{mobile:customer,text:'hello'})).code,403);assert.equal(calls.length,0)}consent=1;pass('Actual text route blocks missing and revoked consent');
+expired=true;assert.equal((await run(reply,{mobile:customer,text:'hello'})).code,409);assert.equal(calls.length,0);pass('Actual text route blocks expired window');
+partner=true;assert.equal((await run(reply,{mobile:customer,text:'hello'})).code,403);assert.equal(calls.length,0);partner=false;assigned=false;assert.equal((await run(reply,{mobile:customer,text:'hello'},'EMPLOYEE')).code,403);assert.equal(calls.length,0);assigned=true;pass('Actual text route keeps partner and staff scope restrictions');
+assert.equal((await run(template,{mobile:customer,name:'sample',language:'en_US',parameters:['customer']})).body.ok,true);assert.equal(calls.length,2);assert.equal(JSON.parse(calls[1].opt.body).type,'template');pass('Approved template works outside free-form window');
+approved=false;assert.equal((await run(template,{mobile:customer,name:'sample',language:'en_US',parameters:['customer']})).code,400);assert.equal(calls.length,1);approved=true;consent=0;assert.equal((await run(template,{mobile:customer,name:'sample',language:'en_US',parameters:['customer']})).code,403);assert.equal(calls.length,0);consent=1;pass('Unapproved and non-consented templates blocked');
+expired=false;process.env.WHATSAPP_MODE='test';process.env.WHATSAPP_TEST_RECIPIENTS=allowed;assert.equal((await run(reply,{mobile:customer,text:'hello'})).code,403);assert.equal(calls.length,0);consent=0;assert.equal((await run(reply,{mobile:allowed,text:'hello'})).body.ok,true);consent=1;pass('Original allowlisted test reply remains supported');
+process.env.WHATSAPP_MODE='production';process.env.WHATSAPP_TEST_RECIPIENTS='';
+// No actual database or network calls. Billing calls use the same mode/recipient/window functions; check route source and original eligibility guards remain wired.
+import fs from 'node:fs';const bill=fs.readFileSync(new URL('./wayforward-billing.js',import.meta.url),'utf8');assert(!bill.includes('WHATSAPP_TEST_RECIPIENTS'));assert(bill.includes('recipientAllowed(b.mobile)')&&bill.includes('recipientAllowed(mobile)')&&bill.includes('wf_template_consent')&&bill.includes('windowOpen(last?.last_at)')&&bill.includes('SEND_UNCERTAIN'));pass('Billing paths wired to new policy; existing guards and uncertain-send handling retained (source check)');
+console.log(`${n} production policy and route checks passed (mocked SQL and Meta, no live sends).`);

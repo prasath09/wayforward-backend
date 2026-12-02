@@ -48,15 +48,15 @@ async function ensureSchema(pool) {
   return schemaPromise;
 }
 
-async function saveMessage(pool, {id,direction,mobile,type,body,status,error}) {
+async function saveMessage(pool, {id,direction,mobile,type,body,status,error,epoch}) {
   if (!id) return;
   await pool.execute(`INSERT INTO whatsapp_messages
-   (wa_message_id,direction,mobile,message_type,body_text,delivery_status,error_detail)
-   VALUES (?,?,?,?,?,?,?)
+   (wa_message_id,direction,mobile,message_type,body_text,delivery_status,error_detail,created_at)
+   VALUES (?,?,?,?,?,?,?,COALESCE(FROM_UNIXTIME(?),CURRENT_TIMESTAMP))
    ON DUPLICATE KEY UPDATE
     delivery_status=IF(VALUES(delivery_status)='received',delivery_status,VALUES(delivery_status)),
     error_detail=COALESCE(VALUES(error_detail),error_detail)`,
-    [id,direction,mobile,type,body||null,status||'pending',error||null]);
+    [id,direction,mobile,type,body||null,status||'pending',error||null,epoch??null]);
 }
 
 async function handleWebhook(pool, payload) {
@@ -64,12 +64,18 @@ async function handleWebhook(pool, payload) {
   for (const entry of payload?.entry||[]) for (const change of entry?.changes||[]) {
     if (change?.field !== 'messages') { await captureCoexistence(pool,entry,change); continue; }
     const value=change.value||{};
+    if(env('WHATSAPP_MODE').toLowerCase()==='production'){
+      const waba=env('WHATSAPP_WABA_ID')||env('WAYFORWARD_WABA_ID'), phone=env('WHATSAPP_PHONE_NUMBER_ID');
+      if(!waba||!phone||String(entry.id)!==waba||String(value.metadata?.phone_number_id)!==phone){console.warn('[WhatsApp WEBHOOK] rejected: account metadata mismatch');continue;}
+    }
     for (const msg of value.messages||[]) {
       const mobile=digits(msg.from);
+      const epoch=Number(msg.timestamp);
+      if(!/^\d{8,15}$/.test(mobile)||!msg.id||!Number.isSafeInteger(epoch)||epoch<=0||epoch>Math.floor(Date.now()/1000)+60){console.warn('[WhatsApp INCOMING] skipped invalid metadata');continue;}
       const body=msg.text?.body||msg.button?.text||msg.interactive?.button_reply?.title||msg[msg.type]?.caption||'';
       // Log receipt immediately, then persist. Message bodies are printed only with an explicit test-mode opt-in.
       console.info('[WhatsApp INCOMING]', {from:maskMobile(mobile),type:msg.type||'unknown',messageId:msg.id||'(missing)',...(logMessageBody()?{text:body}: {})});
-      await saveMessage(pool,{id:msg.id,direction:'inbound',mobile,type:msg.type||'unknown',body,status:'received'});
+      await saveMessage(pool,{id:msg.id,direction:'inbound',mobile,type:msg.type||'unknown',body,status:'received',epoch});
       await captureMedia(pool,msg,mobile);
       console.info('[WhatsApp SAVED]', {direction:'inbound',from:maskMobile(mobile),messageId:msg.id||'(missing)'});
     }

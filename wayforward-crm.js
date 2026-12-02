@@ -1,3 +1,4 @@
+import {messagingMode,isTest,messagingEnabled,recipientAllowed,recipientError,windowOpen,productionConsent} from './wayforward-messaging-mode.js';
 import {installCoexistence} from './wayforward-coexistence.js';
 import {installMediaSend} from './wayforward-media-send.js';
 import {consentVersion} from './wayforward-shared-client.js';
@@ -40,7 +41,6 @@ const digits=s=>String(s??'').replace(/\D/g,'');
 const eq=(a,b)=>{const x=Buffer.from(String(a)),y=Buffer.from(String(b));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
 const MAX_MS=8*60*60*1000;
 const sessions=new Map(),attempts=new Map();
-const isTest=()=>env('WHATSAPP_MODE').toLowerCase()==='test';
 let schemaPromise;
 const okMobile=m=>/^\d{8,15}$/.test(m);
 
@@ -110,7 +110,7 @@ const session=req=>{const token=cookie(req).wfcrm_session;if(!token||!/^[0-9a-f]
 const auth=(req,res,next)=>{const u=session(req);if(!u)return res.status(401).json({ok:false,message:'Please sign in to Wayforward CRM.'});req.wfUser=u;next();};
 const sameOrigin=req=>{const origin=req.get('origin');if(!origin)return false;try{const o=new URL(origin);const allowed=env('WAYFORWARD_FRONTEND_ORIGIN');const host=req.get('host');return o.protocol==='https:' && (origin===allowed || origin===env('MAIN_CRM_FRONTEND_ORIGIN') || o.host===host);}catch{return false;}};
 const postOrigin=(req,res,next)=>sameOrigin(req)?next():res.status(403).json({ok:false,message:'Invalid request origin.'});
-const testOnly=(req,res,next)=>isTest()?next():res.status(403).json({ok:false,message:'This development release supports test mode only.'});
+const testOnly=(req,res,next)=>messagingEnabled()?next():res.status(403).json({ok:false,message:'Set WHATSAPP_MODE to test or production.'});
 const error=(res,e,label)=>{console.error('[Wayforward CRM]',label,e?.message);res.status(500).json({ok:false,message:label});};
 const serve=(res,file,type)=>fs.readFile(path.join(root,file)).then(data=>res.set('Cache-Control','no-store').type(type).send(data)).catch(()=>res.sendStatus(404));
 const services=['GST','Income Tax','TDS','ROC / MCA','DSC','FSSAI','MSME','Audit','Accounting','Other'];
@@ -175,7 +175,7 @@ function metaConfig(){
  const id=env('WAYFORWARD_WABA_ID')||env('WHATSAPP_WABA_ID');
  const token=env('WHATSAPP_ACCESS_TOKEN');
  const version=env('WHATSAPP_GRAPH_VERSION')||'v25.0';
- if(!/^\d+$/.test(id)||!token||!/^v\d+\.\d+$/.test(version))throw new Error('Configure WAYFORWARD_WABA_ID plus the existing WhatsApp test credentials.');
+ if(!/^\d+$/.test(id)||!token||!/^v\d+\.\d+$/.test(version))throw new Error('Configure WAYFORWARD_WABA_ID plus the existing WhatsApp credentials.');
  return {id,token,version};
 }
 async function approvedTemplates(){
@@ -271,7 +271,7 @@ export function installWayforwardCRM(app,pool){
  app.get(base+'/dashboard',(_req,res)=>serve(res,'wayforward-dashboard.html','html'));
  app.get(base+'/dashboard/client.js',(_req,res)=>serve(res,'wayforward-dashboard-client.js','application/javascript'));
 
- app.get(base+'/session',(req,res)=>{const u=session(req);res.json({ok:true,version:CRM_VERSION,authenticated:!!u,user:u?{id:u.id,username:u.username,displayName:u.displayName,role:u.role}:null,testMode:isTest(),services,stages});});
+ app.get(base+'/session',(req,res)=>{const u=session(req);res.json({ok:true,version:CRM_VERSION,authenticated:!!u,user:u?{id:u.id,username:u.username,displayName:u.displayName,role:u.role}:null,testMode:isTest(),messagingMode:messagingMode(),services,stages});});
  app.post(base+'/login',postOrigin,async(req,res)=>{
   const ip=String(req.ip||'unknown');const loginName=limit(req.body?.username||'',40).toLowerCase();const at=attempts.get(ip+'|'+loginName);
   if(at&&at.until>Date.now())return res.status(429).json({ok:false,message:'Too many attempts; try later.'});
@@ -318,7 +318,7 @@ export function installWayforwardCRM(app,pool){
    const [notes]=await pool.execute('SELECT id,note_text,author,created_at FROM wf_internal_notes WHERE mobile=? ORDER BY id DESC LIMIT 50',[mobile]);
    const [[client]]=await pool.execute('SELECT * FROM wf_clients WHERE mobile=?',[mobile]);
    const [[last]]=await pool.execute("SELECT MAX(created_at) last_at FROM whatsapp_messages WHERE mobile=? AND direction='inbound'",[mobile]);
-   res.json({ok:true,rows:rows.reverse(),notes:notes.reverse(),client:client||null,canReply:!!last?.last_at&&(Date.now()-new Date(last.last_at).getTime())<23*60*60*1000});
+   res.json({ok:true,rows:rows.reverse(),notes:notes.reverse(),client:client||null,canReply:windowOpen(last?.last_at)});
   }catch(e){error(res,e,'Could not load Wayforward conversation.');}
  });
  app.post(base+'/read',postOrigin,auth,testOnly,async(req,res)=>{
@@ -504,8 +504,7 @@ export function installWayforwardCRM(app,pool){
   if(!okMobile(mobile)||!Array.isArray(params)||params.length>8||params.some(x=>typeof x!=='string'||!x.trim()||x.length>500)||!/^[-a-z0-9_]{1,120}$/i.test(name)||!/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(language))return res.status(400).json({ok:false,message:'Invalid recipient, template or parameters.'});
   try { if(!await communicationScope(pool,req.wfUser,mobile,req.body?.clientId??null,{legacy:req.body?.clientId==null}))return res.status(403).json({ok:false,message:'Recipient is outside authorized direct-client scope; B2B routing is blocked.'});
   }catch(e){return error(res,e,'Could not verify communication permissions.');}
-  const recipients=env('WHATSAPP_TEST_RECIPIENTS').split(',').map(digits);
-  if(!recipients.includes(mobile))return res.status(403).json({ok:false,message:'Recipient is not a verified Meta test recipient.'});
+  if(!recipientAllowed(mobile))return res.status(403).json({ok:false,message:recipientError()});
   try{await ensurePhase2CD(pool);await ensure4C(pool);
    const [[consent]]=await pool.execute('SELECT opted_in FROM wf_template_consent WHERE mobile=?',[mobile]);
    if(!consent||!Number(consent.opted_in))return res.status(403).json({ok:false,message:'Record customer opt-in before sending a template.'});
@@ -514,7 +513,7 @@ export function installWayforwardCRM(app,pool){
    if(!template)return res.status(400).json({ok:false,message:'Template not found or not approved in Meta.'});
    if(template.parameterCount!==params.length)return res.status(400).json({ok:false,message:`This template needs ${template.parameterCount} body parameter(s).`});
    const config=metaConfig(),phone=env('WHATSAPP_PHONE_NUMBER_ID');
-   if(!/^\d+$/.test(phone))return res.status(503).json({ok:false,message:'WhatsApp test sender is missing.'});
+   if(!/^\d+$/.test(phone))return res.status(503).json({ok:false,message:'WhatsApp sender is missing.'});
    const components=params.length?[{type:'body',parameters:params.map(text=>({type:'text',text:text.trim()}))}]:undefined;
    const payload={messaging_product:'whatsapp',to:mobile,type:'template',template:{name,language:{code:language},...(components?{components}:{})}};
    const r=await fetch(`https://graph.facebook.com/${config.version}/${phone}/messages`,{method:'POST',headers:{Authorization:`Bearer ${config.token}`,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
@@ -532,7 +531,7 @@ export function installWayforwardCRM(app,pool){
     await recordReply(pool,req.wfUser,mobile,messageId,'TEMPLATE');
    }catch(logErr){logged=false;console.error('[Wayforward template accepted but logging failed]',messageId,logErr?.message);}
    res.json({ok:true,messageId,notice:logged?'Meta accepted the request; delivery is not guaranteed.':'Meta accepted the message but local logging failed; do not resend without checking delivery.'});
-  }catch(e){error(res,e,'Could not send approved template.');}
+  }catch(e){error(res,e,'Could not confirm template send. Check delivery before retrying.');}
  });
 
  app.post(base+'/reply',postOrigin,auth,testOnly,async(req,res)=>{
@@ -540,14 +539,14 @@ export function installWayforwardCRM(app,pool){
   if(!okMobile(mobile)||!body||body.length>4096)return res.status(400).json({ok:false,message:'Message must be 1–4096 characters.'});
   try { if(!await communicationScope(pool,req.wfUser,mobile,req.body?.clientId??null,{legacy:req.body?.clientId==null}))return res.status(403).json({ok:false,message:'Recipient is outside authorized direct-client scope; B2B routing is blocked.'});
   }catch(e){return error(res,e,'Could not verify communication permissions.');}
-  const recipients=env('WHATSAPP_TEST_RECIPIENTS').split(',').map(digits);
-  if(!recipients.includes(mobile))return res.status(403).json({ok:false,message:'Recipient must be Meta-verified in WHATSAPP_TEST_RECIPIENTS.'});
+  if(!recipientAllowed(mobile))return res.status(403).json({ok:false,message:recipientError()});
   const phone=env('WHATSAPP_PHONE_NUMBER_ID'),token=env('WHATSAPP_ACCESS_TOKEN'),version=env('WHATSAPP_GRAPH_VERSION')||'v25.0';
-  if(!/^\d+$/.test(phone)||!token||!/^v\d+\.\d+$/.test(version))return res.status(503).json({ok:false,message:'Meta test configuration is incomplete.'});
+  if(!/^\d+$/.test(phone)||!token||!/^v\d+\.\d+$/.test(version))return res.status(503).json({ok:false,message:'Meta WhatsApp configuration is incomplete.'});
   try{
-   await ensure4C(pool);
+   await ensurePhase2CD(pool);await ensure4C(pool);
+   if(!await productionConsent(pool,mobile))return res.status(403).json({ok:false,message:'Record customer communication consent in Client Profile before sending.'});
    const [[last]]=await pool.execute("SELECT MAX(created_at) last_at FROM whatsapp_messages WHERE mobile=? AND direction='inbound'",[mobile]);
-   if(!last?.last_at||Date.now()-new Date(last.last_at).getTime()>=23*60*60*1000)return res.status(409).json({ok:false,message:'Customer-service window expired. Ask the recipient to message first; approved templates are not yet supported.'});
+   if(!windowOpen(last?.last_at))return res.status(409).json({ok:false,message:'Customer-service window expired. Ask the recipient to message first; use an approved template if available.'});
    const r=await fetch(`https://graph.facebook.com/${version}/${phone}/messages`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:mobile,type:'text',text:{preview_url:false,body}}),signal:AbortSignal.timeout(15000)});
    const json=await r.json().catch(()=>({}));
    if(!r.ok)return res.status(502).json({ok:false,message:'Meta rejected the reply.',metaError:json?.error?.message||'Unknown Meta error'});
@@ -557,6 +556,6 @@ export function installWayforwardCRM(app,pool){
    await recordReply(pool,req.wfUser,mobile,id,'CHAT');
    }catch(e){logged=false;console.error('[WF accepted reply audit failure]',id,e.message);}
    console.info('[Wayforward OUTGOING]',{to:'***'+mobile.slice(-4),messageId:id});res.json({ok:true,messageId:id,notice:logged?undefined:'Meta accepted reply but local audit failed. Check delivery before retrying.'});
-  }catch(e){error(res,e,'Could not send Wayforward reply.');}
+  }catch(e){error(res,e,'Could not confirm WhatsApp reply. Check delivery before retrying.');}
  });
 }

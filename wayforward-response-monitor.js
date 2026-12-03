@@ -1,5 +1,6 @@
 import {processMedia,followupReminders} from './wayforward-phase4d.js';
 import {emit4C} from './wayforward-phase4c.js';
+import {ensureReadReconciliation,unread} from './wayforward-read-reconciliation.js';
 import {ensurePhase3F} from './wayforward-phase3f.js';
 // Wayforward CRM Phase 2E: 24/7 configurable response monitoring.
 // Shared WhatsApp test messages are READ ONLY; Wayforward metadata is stored in wf_* tables.
@@ -69,13 +70,13 @@ async function config(pool){
  return {reminderMinutes:Number(row?.reminder_minutes||DEFAULT_REMINDER),escalationMinutes:Number(row?.escalation_minutes||DEFAULT_ESCALATION),updatedBy:row?.updated_by||'',updatedAt:row?.updated_at||null};
 }
 async function pending(pool,settings){
- await schema(pool);await ensurePhase3F(pool);
+ await schema(pool);await ensurePhase3F(pool);await ensureReadReconciliation(pool);
  const [rows]=await pool.query(`SELECT m.mobile, MIN(m.id) pending_start_id,
   MAX(m.id) latest_inbound_id, MIN(m.created_at) first_at,
   TIMESTAMPDIFF(SECOND,MIN(m.created_at),NOW()) wall_seconds,
   COALESCE(c.client_name,'') client_name, COALESCE(c.assigned_to,'') assigned_to,
   COALESCE(c.last_read_id,0) last_read_id,
-  SUM(CASE WHEN m.id>COALESCE(c.last_read_id,0) AND NOT EXISTS (SELECT 1 FROM wf_message_read_audit a WHERE a.message_id=m.id AND a.mobile=m.mobile) THEN 1 ELSE 0 END) pending_unread,
+  SUM(CASE WHEN ${unread('m','c')} THEN 1 ELSE 0 END) pending_unread,
   rs.snoozed_until,
   (rs.snoozed_until IS NOT NULL AND rs.snoozed_until>NOW()) is_snoozed,
   (SELECT x.body_text FROM whatsapp_messages x WHERE x.mobile=m.mobile AND x.direction='inbound' ORDER BY x.created_at DESC,x.id DESC LIMIT 1) last_text
@@ -121,17 +122,20 @@ export function installWayforwardResponseMonitor(app,pool,auth,postOrigin,testOn
  const followTimer=setInterval(()=>void followupReminders(pool).catch(e=>console.error('[WF followup]',e.message)),60000);followTimer.unref?.();
  const timer=setInterval(scheduled,20000);timer.unref?.();
  setImmediate(scheduled);
- app.get(base+'/response-monitor',auth,testOnly,async(_req,res)=>{
+ app.get(base+'/response-monitor',auth,testOnly,async(req,res)=>{
   try{
-   const {settings,rows}=await tick(pool);
+   const snapshot=req.query?.snapshot==='1';
+   const settings=snapshot?await config(pool):null;
+   const result=snapshot?{settings,rows:await pending(pool,settings)}:await tick(pool);
+   const {settings:currentSettings,rows}=result;
    const [events]=await pool.execute(`SELECT a.id,a.mobile,a.pending_start_id,a.interval_minutes,a.reminder_bucket,a.alert_type,a.created_at
-    FROM wf_response_alerts_v2 a WHERE a.interval_minutes=? ORDER BY a.id DESC LIMIT 250`,[settings.reminderMinutes]);
+    FROM wf_response_alerts_v2 a WHERE a.interval_minutes=? ORDER BY a.id DESC LIMIT 250`,[currentSettings.reminderMinutes]);
    const byKey=new Map(rows.map(r=>[r.mobile+'|'+r.pending_start_id,r]));
    const alerts=events.filter(a=>{
     const r=byKey.get(a.mobile+'|'+a.pending_start_id);
     return r&&!r.is_snoozed&&r.reminder_bucket===Number(a.reminder_bucket);
    }).map(a=>({...a,...byKey.get(a.mobile+'|'+a.pending_start_id)}));
-   res.json({ok:true,rows,alerts,officeHours:false,settings,summary:{pending:rows.length,unread:rows.filter(r=>!r.read).length,readUnanswered:rows.filter(r=>r.read).length,escalated:rows.filter(r=>r.escalated).length}});
+   res.json({ok:true,rows,alerts,officeHours:false,settings:currentSettings,summary:{pending:rows.length,unread:rows.filter(r=>!r.read).length,readUnanswered:rows.filter(r=>r.read).length,escalated:rows.filter(r=>r.escalated).length}});
   }catch(err){console.error('[WF RESPONSE MONITOR]',err);res.status(500).json({ok:false,message:'Could not load response monitoring.'});}
  });
  const adminOnly=(req,res,next)=>req.wfUser?.role==='ADMIN'?next():res.status(403).json({ok:false,message:'Administrator access required.'});

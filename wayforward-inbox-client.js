@@ -25,12 +25,12 @@ async function api(route,method='GET',payload){
  if(!res.ok||!body.ok){if(res.status===401)showLogin();throw Error(body.message||'Server error ('+res.status+')');}
  return body;
 }
-function showLogin(){$('login').style.display='block';$('app').style.display='none';$('logout').style.display='none';state.logged=false;listRequest++;document.dispatchEvent(new CustomEvent('wf3:reset'));}
+function showLogin(){$('login').style.display='block';$('app').style.display='none';$('logout').style.display='none';state.logged=false;listRequest++;threadRequest++;document.dispatchEvent(new CustomEvent('wf3:reset'));}
 function showApp(){$('login').style.display='none';$('app').style.display='block';$('logout').style.display='inline-block';state.logged=true;}
 function option(select,value,label){select.add(new Option(label,value));}
 function setOptions(select,items,placeholder){const previous=select.value;select.replaceChildren(new Option(placeholder,''));items.forEach(x=>option(select,x,x));if([...select.options].some(o=>o.value===previous))select.value=previous;}
 function switchView(name){if(state.view==='master'&&name!=='master'){if(window.WFMaster&&!window.WFMaster.allowLeave())return false;window.WFMaster?.leaveMaster();}state.view=name;for(const [id,view] of [['chatView','chat'],['profileView','profile'],['casesView','cases'],['followupsView','followups'],['documentsView','documents'],['phase3View','phase3'],['masterView','master'],['billingView','billing'],['notesView','notes']])$(id).classList.toggle('active',view===name);document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('selected',b.dataset.view===name));document.dispatchEvent(new CustomEvent('wf3f:view',{detail:{name,mobile:state.mobile}}));if(name==='notes'){updateNotesClient();void loadThread();}return true;}
-function allKnownClients(){const m=new Map();state.data.clients.forEach(c=>m.set(c.mobile,{...c}));state.conversations.forEach(c=>m.set(c.mobile,{...c,...m.get(c.mobile),mobile:c.mobile,unread:c.unread,last_text:c.last_text,latest_id:c.latest_id,last_at:c.last_at,last_direction:c.last_direction}));for(const r of state.masterRows||[]){for(const mobile of new Set([r.primary_mobile,...String(r.linked_mobiles||'').split(',')].filter(Boolean))){const prior=m.get(mobile);m.set(mobile,{...prior,mobile,client_name:r.client_name||prior?.client_name});}}return [...m.values()].sort(compareChatOrder);}
+function allKnownClients(){const m=new Map();state.data.clients.forEach(c=>m.set(c.mobile,{...c}));state.conversations.forEach(c=>m.set(c.mobile,{...c,...m.get(c.mobile),mobile:c.mobile,unread:c.unread,last_text:c.last_text,latest_id:c.latest_id,last_at:c.last_at,last_direction:c.last_direction,last_wa_message_id:c.last_wa_message_id,last_meta_history_read_status:c.last_meta_history_read_status,last_mobile_read_status:c.last_mobile_read_status}));for(const r of state.masterRows||[]){for(const mobile of new Set([r.primary_mobile,...String(r.linked_mobiles||'').split(',')].filter(Boolean))){const prior=m.get(mobile);m.set(mobile,{...prior,mobile,client_name:r.client_name||prior?.client_name});}}return [...m.values()].sort(compareChatOrder);}
 function selectKpi(which){document.querySelectorAll('[data-kpi]').forEach(x=>x.classList.toggle('selected',x.dataset.kpi===which));if(which==='today'||which==='overdue'||which==='pending'){$('dueScope').value=which==='pending'?'all':which;switchView('followups');renderFollowups();}else if(which==='cases'){switchView('cases');$('caseScope').value='all';renderCases();}else{state.listFilter='all';switchView('chat');drawList();}}
 function drawList(){const target=$('conversations');target.replaceChildren();const q=normalized($('search').value);const items=allKnownClients().filter(c=>{
  const registered=(state.masterRows||[]).find(r=>r.primary_mobile===c.mobile||String(r.linked_mobiles||'').split(',').includes(c.mobile));
@@ -185,7 +185,7 @@ function renderClientTasks(){const dest=$('clientTasks');dest.replaceChildren();
 function renderWorkspace(){const c=currentClient();$('selectedMobile').textContent=state.mobile?'+'+state.mobile:'No client selected';if(!state.newClient){$('mobile').value=state.mobile;$('mobile').readOnly=!!state.mobile;$('clientName').value=c?.client_name||'';$('service').value=c?.service||'GST';$('staff').value=c?.assigned_to||'';$('stage').value=c?.stage||'ENQUIRY';$('conversationState').value=c?.conversation_state||'OPEN';$('followup').value=fmtDate(c?.next_followup);}
  renderClientCases();renderClientTasks();fillCaseSelect($('taskCase').value);fillDocumentCases();updateNotesClient();
 }
-function setMobile(mobile){if(window.WFMaster&&!window.WFMaster.allowLeave())return false;window.WFMaster?.clearOffice();if(state.mobile!==mobile){clearChatFile();$('reply').value='';$('reply').disabled=true;$('send').disabled=true;renderMessages([]);wf3jExpandedJob=null;wf3jFilter='ACTIVE';$('notes').textContent='Loading notes…';$('note').value='';}state.mobile=mobile;state.newClient=false;state.canReply=false;updateChatFile();state.messagesSignature='';state.closedThroughId=0;state.closedMobile='';updateSavedMessageAvailability();window.WFRightDashboard?.show('client');renderWorkspace();drawList();loadDocuments();loadTemplateConsent();document.dispatchEvent(new CustomEvent('wf3f:client',{detail:{mobile}}));window.WFMaster?.selectionChanged();return true;}
+function setMobile(mobile){if(window.WFMaster&&!window.WFMaster.allowLeave())return false;window.WFMaster?.clearOffice();if(state.mobile!==mobile){threadRequest++;clearChatFile();$('reply').value='';$('reply').disabled=true;$('send').disabled=true;renderMessages([]);wf3jExpandedJob=null;wf3jFilter='ACTIVE';$('notes').textContent='Loading notes…';$('note').value='';}state.mobile=mobile;state.newClient=false;state.canReply=false;updateChatFile();state.messagesSignature='';state.closedThroughId=0;state.closedMobile='';updateSavedMessageAvailability();window.WFRightDashboard?.show('client');renderWorkspace();drawList();loadDocuments();loadTemplateConsent();document.dispatchEvent(new CustomEvent('wf3f:client',{detail:{mobile}}));window.WFMaster?.selectionChanged();return true;}
 async function selectClient(mobile,{keepView=false}={}){if(!setMobile(mobile))return false;$('current').textContent=clientName(mobile)+' · +'+mobile;$('details').textContent='Wayforward conversation';$('saveMessage').textContent='';clearCase();clearTask();if(!keepView)switchView('chat');await loadThread();if(state.mobile!==mobile)return false;if(!keepView&&state.conversations.some(c=>c.mobile===mobile))await loadList();return true;}
 async function closeChatMessage(mobile,messageId,button){
  if(!validMobile(mobile)||!Number.isSafeInteger(Number(messageId))||Number(messageId)<1)return;
@@ -206,7 +206,7 @@ async function closeChatMessage(mobile,messageId,button){
  finally{button.disabled=false;}
 }
 function renderMessages(rows){
- const el=$('thread'),atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<95;
+ const el=$('thread'),oldScroll=el.scrollTop,atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<95;
  el.replaceChildren();
  if(!rows.length){const div=document.createElement('div');div.className='empty';div.textContent='No WhatsApp messages for this client.';el.append(div);return;}
  for(const m of rows){
@@ -216,6 +216,7 @@ function renderMessages(rows){
   const small=document.createElement('small');small.textContent=displayTime(m.created_at)+' · '+(m.delivery_status||'')+(m.message_source==='MOBILE_APP'?' · WhatsApp mobile':'');bubble.append(small);
   if(m.direction==='inbound'){
    bubble.dataset.wfMessageId=String(m.id);
+   if(m.meta_history_read_status==='READ'||Number(m.mobile_answered)===1){const evidence=document.createElement('div');evidence.className='wf3f-readers';evidence.textContent=m.meta_history_read_status==='READ'?'Read in WhatsApp history sync · read time unavailable':'Answered via WhatsApp mobile · read time unavailable';bubble.append(evidence);}
    const readLine=document.createElement('div');readLine.className='wf3f-readers';readLine.dataset.wfReaders=String(m.id);readLine.textContent='Read by: —';bubble.append(readLine);
    const actions=document.createElement('div');actions.className='wf-message-actions';
    if(window.WFPhase3?.isAdmin()){
@@ -232,18 +233,18 @@ function renderMessages(rows){
   }
   el.append(bubble);
  }
- if(atBottom)el.scrollTop=el.scrollHeight;
+ if(atBottom)el.scrollTop=el.scrollHeight;else el.scrollTop=oldScroll;
  document.dispatchEvent(new CustomEvent('wf3f:thread',{detail:{mobile:state.mobile,rows}}));
 }
 function updateNotesClient(){const mobile=state.mobile;$('notesClient').textContent=mobile?clientName(mobile)+' · +'+mobile:'Select a client to view notes.';$('addNote').disabled=!validMobile(mobile)||noteSaving;$('note').disabled=!validMobile(mobile);$('refreshNotes').disabled=!validMobile(mobile);if(!mobile)$('notes').textContent='Select a client.';}
 let noteSaving=false;
 function renderNotes(rows){const dest=$('notes');dest.replaceChildren();if(!rows?.length){dest.textContent='No internal notes.';return;}for(const n of [...rows].reverse()){const item=document.createElement('div');item.className='note';item.style.whiteSpace='pre-wrap';item.textContent=n.note_text;const small=document.createElement('small');small.textContent=(n.author||'Staff')+' · '+new Date(n.created_at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});item.append(small);dest.append(item);}}
-async function loadThread(){if(!state.mobile||state.sending)return;const mobile=state.mobile;try{const [data,closeInfo]=await Promise.all([api('thread/'+encodeURIComponent(mobile)),api('response-monitor/message-status/'+encodeURIComponent(mobile)).catch(()=>({ok:false}))]);if(!state.logged||mobile!==state.mobile)return;state.closedThroughId=Number(closeInfo.resolvedThroughId||0);state.closedMobile=mobile;const signature=data.rows.map(m=>m.id+':'+m.delivery_status+':'+(m.media_status||'')).join('|')+'|closed:'+state.closedThroughId;if(signature!==state.messagesSignature){renderMessages(data.rows);state.messagesSignature=signature;}else if(state.view==='chat'&&!document.hidden){document.dispatchEvent(new CustomEvent('wf3f:readers-refresh',{detail:{mobile}}));}renderNotes(data.notes);state.canReply=!!data.canReply;$('reply').disabled=!data.canReply;$('send').disabled=!data.canReply;updateChatFile();updateSavedMessageAvailability();alertMsg(data.canReply?'':'Free-form WhatsApp replies require a recent inbound message within the customer-service window.');}catch(e){if(state.logged&&mobile===state.mobile){alertMsg(e.message);if(state.view==='notes')$('notes').textContent='Unable to load notes: '+e.message;}}}
-let listRequest=0;
+async function loadThread(){if(!state.mobile||state.sending)return;const mobile=state.mobile,token=++threadRequest;try{const [data,closeInfo]=await Promise.all([api('thread/'+encodeURIComponent(mobile)),api('response-monitor/message-status/'+encodeURIComponent(mobile)).catch(()=>({ok:false}))]);if(!state.logged||mobile!==state.mobile||token!==threadRequest)return;state.closedThroughId=Number(closeInfo.resolvedThroughId||0);state.closedMobile=mobile;const signature=data.rows.map(m=>m.id+':'+m.delivery_status+':'+(m.media_status||'')+':'+(m.message_source||'')+':'+(m.meta_history_read_status||'')+':'+(m.mobile_answered||0)+':'+(m.crm_unread??'')).join('|')+'|closed:'+state.closedThroughId;if(signature!==state.messagesSignature){renderMessages(data.rows);state.messagesSignature=signature;}else if(state.view==='chat'&&!document.hidden){document.dispatchEvent(new CustomEvent('wf3f:readers-refresh',{detail:{mobile}}));}renderNotes(data.notes);state.canReply=!!data.canReply;$('reply').disabled=!data.canReply;$('send').disabled=!data.canReply;updateChatFile();updateSavedMessageAvailability();alertMsg(data.canReply?'':'Free-form WhatsApp replies require a recent inbound message within the customer-service window.');}catch(e){if(state.logged&&mobile===state.mobile&&token===threadRequest){alertMsg(e.message);if(state.view==='notes')$('notes').textContent='Unable to load notes: '+e.message;}}}
+let listRequest=0,threadRequest=0,chatRefreshBusy=false;
 async function loadList(){if(!state.logged)return;const token=++listRequest;try{const result=await api('conversations');if(!state.logged||token!==listRequest)return;state.conversations=result.rows||[];drawList();}catch(e){if(token===listRequest&&state.logged)status(e.message,true);}}
 document.addEventListener('wf3f:reads-saved',()=>{if(state.logged){void loadList();void refreshResponseMonitor(false);}});
 async function refreshData(){if(!state.logged||state.loading)return;state.loading=true;try{const result=await api('dashboard-data');state.data=result;refreshFilters();renderKPIs();renderCases();renderFollowups();fillDocumentCases();renderDocuments();if(!document.activeElement?.closest('#right form')&&!document.activeElement?.closest('#clientForm')&&!state.newClient)renderWorkspace();else{renderClientCases();renderClientTasks();}drawList();status('Updated');}catch(e){status(e.message,true);}finally{state.loading=false;}}
-async function refreshAll(){await Promise.all([loadList(),refreshData()]);if(state.mobile)await loadThread();}
+async function refreshAll(){await Promise.all([loadList(),refreshData(),refreshResponseMonitor(false,true)]);if(state.mobile)await loadThread();}
 function revealRight(){const el=$('right');if(el.classList.contains('collapsed')){$('layout').classList.remove('collapsed');el.classList.remove('collapsed');$('togglePanel').textContent='Hide client panel';}}
 function goRight(id){revealRight();const el=$(id);el.scrollIntoView({behavior:'smooth',block:'start'});}
 function clearCase(){document.getElementById('caseBox')?.classList.remove('wf3j-editing');$('caseForm').reset();$('caseStage').disabled=false;$('caseStaff').readOnly=false;$('caseId').value='';state.editingCase=null;$('caseStage').value='ENQUIRY';$('caseService').value='GST';}
@@ -401,7 +402,9 @@ $('wfChatAttach').onclick=()=>$('wfChatFile').click();$('wfChatFileClear').oncli
 function chatFileData(f){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Could not read selected file'));reader.readAsDataURL(f);});}
 $('replyForm').onsubmit=async e=>{e.preventDefault();const text=$('reply').value.trim(),file=$('wfChatFile').files[0],mobile=state.mobile;if(!mobile||(!text&&!file)||state.sending||!state.canReply)return;state.sending=true;$('send').disabled=true;updateChatFile();try{let result;if(file){const data=await chatFileData(file);if(!state.logged||state.mobile!==mobile)throw Error('Conversation changed. Attachment not sent.');result=await api('phase3/4d/send','POST',{mobile,filename:file.name,data,caption:text});}else result=await api('reply','POST',{mobile,text});if(state.mobile===mobile){$('reply').value='';clearChatFile();state.messagesSignature='';}status(result.notice||'Message submitted to Meta',!!result.notice&&/failed|uncertain/i.test(result.notice));}catch(err){if(state.mobile===mobile)alertMsg(err.message);status(err.message,true);}finally{state.sending=false;updateChatFile();await loadThread();await loadList();}};
 (async()=>{try{const s=await api('session');for(const id of ['service','caseService'])s.services.forEach(x=>option($(id),x,x));for(const id of ['stage','caseStage'])s.stages.forEach(x=>option($(id),x,x.replaceAll('_',' ')));if(s.authenticated){showApp();await refreshAll();await loadTemplates();await window.WFPhase3?.boot();await wfOpenDeepLink();}else showLogin();}catch(e){showLogin();}})();
-setInterval(async()=>{if(!state.logged||document.hidden)return;await loadList();if(state.mobile&&state.conversations.some(c=>c.mobile===state.mobile))await loadThread();},5000);
+async function refreshChatSnapshot(){if(!state.logged||document.hidden||chatRefreshBusy)return;chatRefreshBusy=true;try{await Promise.all([loadList(),loadThread(),refreshResponseMonitor(false,true)]);}finally{chatRefreshBusy=false;}}
+setInterval(refreshChatSnapshot,5000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshChatSnapshot();});
 setInterval(async()=>{if(!state.logged||document.hidden)return;await refreshData();},60000);
 
 /* ===========================================================
@@ -460,11 +463,11 @@ function paintResponseList(){
   host.append(card);
  }
 }
-async function refreshResponseMonitor(showNew=true){
+async function refreshResponseMonitor(showNew=true,snapshot=false){
  if(!state.logged||responseState.loading)return;
  responseState.loading=true;
  try{
-  const data=await api('response-monitor');
+  const data=await api(snapshot?'response-monitor?snapshot=1':'response-monitor');
   responseState.rows=data.rows||[];
   responseState.alerts=data.alerts||[];
   $('responsePending').textContent='Unanswered: '+data.summary.pending;

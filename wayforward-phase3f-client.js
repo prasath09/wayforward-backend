@@ -78,6 +78,7 @@ var WF_API_ORIGIN = String(window.WAYFORWARD_API_ORIGIN || '').replace(/\/$/, ''
    if(typeof clearCase==='function')clearCase();if(typeof goRight==='function')goRight('caseBox');$('caseTitle').focus();};
  document.addEventListener('wf3f:client',e=>setClient(e.detail.mobile||''));
  document.addEventListener('wf3f:view',e=>{wf.active=e.detail.name==='chat';if(['profile','cases'].includes(e.detail.name))loadProfile(wf.mobile);observeVisible();});
+ document.addEventListener('wf3f:readers-refresh',e=>{if(wf.mobile===e.detail.mobile)void getReaders(e.detail.mobile);});
  document.addEventListener('wf3f:thread',e=>{if(wf.mobile!==e.detail.mobile){wf.mobile=e.detail.mobile;wf.sent.clear();wf.readers.clear();}
    paintReaders();observeVisible();getReaders(e.detail.mobile);});
  document.addEventListener('wf3:reset',()=>{wf.sent.clear();wf.readQueue.clear();wf.readers.clear();wf.observer?.disconnect();wf.loadToken++;});

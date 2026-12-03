@@ -4,7 +4,7 @@ var WF_API_ORIGIN = String(window.WAYFORWARD_API_ORIGIN || '').replace(/\/$/, ''
  'use strict';
  const $=id=>document.getElementById(id);
  const endpoint=WF_API_ORIGIN+'/api/wayforward/phase3/';
- const wf={mobile:'',profile:null,observer:null,sent:new Set(),active:false,loadToken:0,readBusy:false,readQueue:new Set(),readTimer:null,readers:new Map()};
+ const wf={mobile:'',profile:null,observer:null,sent:new Set(),active:false,loadToken:0,readBusy:false,readQueue:new Set(),readTimer:null,readers:new Map(),readerRequest:0};
  const isAdmin=()=>document.getElementById('app')?.classList.contains('wf3-admin');
  const fmt=date=>{if(!date)return '—';const d=new Date(date);return Number.isNaN(d.valueOf())?String(date).slice(0,10):d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'});};
  async function call(route,method='GET',body){
@@ -51,18 +51,20 @@ var WF_API_ORIGIN = String(window.WAYFORWARD_API_ORIGIN || '').replace(/\/$/, ''
  function paintReaders(){const nodes=document.querySelectorAll('#thread [data-wf-readers]');for(const node of nodes){const entries=wf.readers.get(node.dataset.wfReaders)||[];
    node.textContent=entries.length?'Read by: '+entries.map(r=>r.staff_name+' ('+fmt(r.first_viewed_at)+')').join(' · '):'Read by: —';
  }}
- async function getReaders(mobile){if(!mobile)return;try{const d=await call('message-readers/'+encodeURIComponent(mobile));if(wf.mobile!==mobile)return;
+ async function getReaders(mobile){if(!mobile)return;const token=++wf.readerRequest;try{const d=await call('message-readers/'+encodeURIComponent(mobile));if(wf.mobile!==mobile||token!==wf.readerRequest)return;
    wf.readers=new Map();for(const r of d.rows||[]){const key=String(r.message_id),list=wf.readers.get(key)||[];list.push(r);wf.readers.set(key,list);}paintReaders();
  }catch(e){console.warn('Could not load message read history',e.message);}}
- function queueRead(id){if(wf.sent.has(id)||!wf.active||document.hidden)return;wf.sent.add(id);wf.readQueue.add(Number(id));if(!wf.readTimer)wf.readTimer=setTimeout(flushReads,350);}
+ function queueRead(id){if(wf.sent.has(String(id))||!wf.active||document.hidden)return;wf.sent.add(String(id));wf.readQueue.add(Number(id));if(!wf.readTimer)wf.readTimer=setTimeout(flushReads,350);}
  async function flushReads(){wf.readTimer=null;if(wf.readBusy||!wf.readQueue.size||!wf.mobile)return;wf.readBusy=true;
    const mobile=wf.mobile,ids=[...wf.readQueue].slice(0,60);ids.forEach(id=>wf.readQueue.delete(id));
-   try{await call('message-view','POST',{mobile,messageIds:ids});if(mobile===wf.mobile)await getReaders(mobile);}catch(e){console.warn('Message-view audit failed',e.message);ids.forEach(id=>wf.sent.delete(id));}finally{wf.readBusy=false;if(wf.readQueue.size&&!wf.readTimer)wf.readTimer=setTimeout(flushReads,700);}
+   try{await call('message-view','POST',{mobile,messageIds:ids});document.dispatchEvent(new CustomEvent('wf3f:reads-saved',{detail:{mobile}}));if(mobile===wf.mobile)await getReaders(mobile);}catch(e){console.warn('Message-view audit failed',e.message);if(mobile===wf.mobile){ids.forEach(id=>wf.sent.delete(String(id)));setTimeout(()=>{if(wf.mobile===mobile)observeVisible();},2000);}}finally{wf.readBusy=false;if(wf.readQueue.size&&!wf.readTimer)wf.readTimer=setTimeout(flushReads,700);}
  }
  function observeVisible(){wf.observer?.disconnect();if(!wf.active||document.hidden)return;
    const container=$('thread');if(!container)return;
+   const observedMobile=wf.mobile;
    wf.observer=new IntersectionObserver(entries=>{
-     for(const e of entries)if(e.isIntersecting&&e.intersectionRatio>=.5&&wf.active&&e.target.closest('#thread')){
+     if(wf.mobile!==observedMobile||document.hidden)return;
+     for(const e of entries)if(e.isIntersecting&&e.intersectionRatio>=.5&&wf.active&&e.target.isConnected&&e.target.closest('#thread')){
        queueRead(e.target.dataset.wfMessageId);wf.observer?.unobserve(e.target);
      }
    },{root:container,threshold:[.5]});

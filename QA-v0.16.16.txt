@@ -1,0 +1,5 @@
+v0.16.16 STAGING local checks
+10 chat-list JavaScript checks per frontend variant (20 total): timestamp ordering, delayed echoes, tie handling, non-chat records, new arrivals, stale fetch responses, logout protection, read event refresh and no blanket read on selection.
+6 SQL semantics checks: latest chronological record, existing audit and legacy watermark, multiple readers, new unread messages, wrong-mobile audit, read vs reply separation. SQLite fixtures only; not a live MySQL test.
+Previous fixtures: 15 coexistence + 21 production policy + 7 settings checks (43 total).
+No actual messages sent. No live browser or MySQL connection. Live regression testing required.

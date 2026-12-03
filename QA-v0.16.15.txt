@@ -1,0 +1,154 @@
+PASS Test mode retains allowlist
+PASS Production permits valid non-allowlisted recipient
+PASS Invalid modes fail closed
+PASS Conservative 23-hour window rejects stale, future and invalid dates
+PASS Production consent missing/withdrawn rejected
+PASS Actual CRM mode middleware permits production and blocks unknown values
+PASS Actual route retains session authentication
+[Wayforward OUTGOING] { to: '***0002', messageId: 'wamid.mock.1' }
+PASS Actual production text route sends non-allowlisted opted-in customer
+[Wayforward OUTGOING] { to: '***0002', messageId: 'wamid.mock.1' }
+PASS Actual text route allows recent inbound reply without record, blocks explicit opt-out
+PASS Actual text route blocks expired window
+PASS Actual text route keeps partner and staff scope restrictions
+PASS Approved template works outside free-form window
+PASS Unapproved and non-consented templates blocked
+[Wayforward OUTGOING] { to: '***0001', messageId: 'wamid.mock.1' }
+PASS Original allowlisted test reply remains supported
+PASS Billing paths wired to new policy; existing guards and uncertain-send handling retained (source check)
+PASS Service reply helper: recent, missing, expired and explicit opt-out
+PASS Business-initiated template requires explicit opt-in
+PASS Media reply without consent row allowed within window
+PASS Media reply explicitly declined blocked before upload
+PASS Media reply expired window blocked before upload
+PASS Media revalidates opt-out after upload
+21 production policy and route checks passed (mocked SQL and Meta, no live sends).
+PASS Unauthenticated settings access denied
+PASS Employee cannot read or change dedicated admin settings
+PASS Dedicated GET loads saved settings
+PASS Invalid interval values rejected
+PASS Settings and audit saved atomically with authenticated actor
+PASS Saved settings read back correctly
+[WF RESPONSE SETTINGS] Fixture audit insert failure
+PASS Audit write failure rolls back settings update
+7 settings route fixture checks passed.
+PASS Meta recipient, direction, timestamp normalization
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 1,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Valid mobile echo captured and projected
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: false,
+  normalized: 1,
+  inserted: 0,
+  duplicate: 1,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Duplicate preserves read status and audit
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 1,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Mobile media queued for correct recipient
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'storage_failed',
+  code: 'ER_TEST'
+}
+PASS Media error rolls back event and message
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 1,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Retry persists after rollback
+[WF COEXISTENCE] { field: 'smb_message_echoes', outcome: 'waba_mismatch' }
+[WF COEXISTENCE] { field: 'smb_message_echoes', outcome: 'phone_id_mismatch' }
+[WF COEXISTENCE] { field: 'smb_message_echoes', outcome: 'capture_disabled' }
+PASS Wrong WABA, wrong phone, disabled capture rejected
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 0,
+  duplicate: 0,
+  unsupported: 1,
+  conflict: 0
+}
+PASS Unsupported revoke captured but not displayed as new message
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 0,
+  inserted: 0,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS Invalid timestamp excluded
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'replay_complete',
+  inserted: 1,
+  duplicate: 3,
+  unsupported: 1,
+  conflict: 0
+}
+PASS Admin replay recovers previously captured message
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'replay_complete',
+  inserted: 0,
+  duplicate: 4,
+  unsupported: 1,
+  conflict: 0
+}
+PASS Replay idempotent
+PASS Replay uses origin and session middleware
+PASS Replay rejects employee
+[WF COEXISTENCE] {
+  field: 'smb_message_echoes',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 0,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 1
+}
+PASS Conflicting existing row not overwritten or attributed
+[WF COEXISTENCE] {
+  field: 'history',
+  outcome: 'captured',
+  eventNew: true,
+  normalized: 1,
+  inserted: 0,
+  duplicate: 0,
+  unsupported: 0,
+  conflict: 0
+}
+PASS History remains capture-only
+15 checks passed; 18 committed fixture transactions.

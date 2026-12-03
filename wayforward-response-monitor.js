@@ -1,5 +1,6 @@
 import {processMedia,followupReminders} from './wayforward-phase4d.js';
 import {emit4C} from './wayforward-phase4c.js';
+import {ensurePhase3F} from './wayforward-phase3f.js';
 // Wayforward CRM Phase 2E: 24/7 configurable response monitoring.
 // Shared WhatsApp test messages are READ ONLY; Wayforward metadata is stored in wf_* tables.
 const digits=v=>String(v??'').replace(/\D/g,'');
@@ -68,15 +69,16 @@ async function config(pool){
  return {reminderMinutes:Number(row?.reminder_minutes||DEFAULT_REMINDER),escalationMinutes:Number(row?.escalation_minutes||DEFAULT_ESCALATION),updatedBy:row?.updated_by||'',updatedAt:row?.updated_at||null};
 }
 async function pending(pool,settings){
- await schema(pool);
+ await schema(pool);await ensurePhase3F(pool);
  const [rows]=await pool.query(`SELECT m.mobile, MIN(m.id) pending_start_id,
   MAX(m.id) latest_inbound_id, MIN(m.created_at) first_at,
   TIMESTAMPDIFF(SECOND,MIN(m.created_at),NOW()) wall_seconds,
   COALESCE(c.client_name,'') client_name, COALESCE(c.assigned_to,'') assigned_to,
   COALESCE(c.last_read_id,0) last_read_id,
+  SUM(CASE WHEN m.id>COALESCE(c.last_read_id,0) AND NOT EXISTS (SELECT 1 FROM wf_message_read_audit a WHERE a.message_id=m.id AND a.mobile=m.mobile) THEN 1 ELSE 0 END) pending_unread,
   rs.snoozed_until,
   (rs.snoozed_until IS NOT NULL AND rs.snoozed_until>NOW()) is_snoozed,
-  (SELECT x.body_text FROM whatsapp_messages x WHERE x.mobile=m.mobile AND x.direction='inbound' ORDER BY x.id DESC LIMIT 1) last_text
+  (SELECT x.body_text FROM whatsapp_messages x WHERE x.mobile=m.mobile AND x.direction='inbound' ORDER BY x.created_at DESC,x.id DESC LIMIT 1) last_text
  FROM whatsapp_messages m
  LEFT JOIN wf_clients c ON c.mobile=m.mobile
  LEFT JOIN wf_response_state rs ON rs.mobile=m.mobile
@@ -91,7 +93,7 @@ async function pending(pool,settings){
   const age=Math.max(0,Math.floor(Number(x.wall_seconds||0)/60));
   return {mobile:x.mobile,client_name:x.client_name,assigned_to:x.assigned_to,
    pending_start_id:Number(x.pending_start_id),latest_inbound_id:Number(x.latest_inbound_id),
-   first_at:x.first_at,age_minutes:age,read:Number(x.last_read_id)>=Number(x.latest_inbound_id),
+   first_at:x.first_at,age_minutes:age,read:Number(x.pending_unread)===0,
    is_snoozed:!!Number(x.is_snoozed),snoozed_until:x.snoozed_until,
    last_text:x.last_text||'',reminder_bucket:Math.floor(age/settings.reminderMinutes),
    escalated:age>=settings.escalationMinutes};
@@ -132,17 +134,22 @@ export function installWayforwardResponseMonitor(app,pool,auth,postOrigin,testOn
    res.json({ok:true,rows,alerts,officeHours:false,settings,summary:{pending:rows.length,unread:rows.filter(r=>!r.read).length,readUnanswered:rows.filter(r=>r.read).length,escalated:rows.filter(r=>r.escalated).length}});
   }catch(err){console.error('[WF RESPONSE MONITOR]',err);res.status(500).json({ok:false,message:'Could not load response monitoring.'});}
  });
- app.post(base+'/response-monitor/settings',postOrigin,auth,testOnly,async(req,res)=>{
+ const adminOnly=(req,res,next)=>req.wfUser?.role==='ADMIN'?next():res.status(403).json({ok:false,message:'Administrator access required.'});
+ app.get(base+'/response-monitor/settings',auth,testOnly,adminOnly,async(req,res)=>{
+  try{res.json({ok:true,settings:await config(pool),actor:String(req.wfUser.displayName||req.wfUser.username||'Admin').slice(0,100)});}
+  catch(err){console.error('[WF RESPONSE SETTINGS]',err?.message);res.status(500).json({ok:false,message:'Could not load reminder settings.'});}
+ });
+ app.post(base+'/response-monitor/settings',postOrigin,auth,testOnly,adminOnly,async(req,res)=>{
   const reminder=Number(req.body?.reminderMinutes),escalation=Number(req.body?.escalationMinutes);
-  const actor=String(req.body?.actor||'').trim().slice(0,100);
-  if(!Number.isSafeInteger(reminder)||reminder<1||reminder>120||!Number.isSafeInteger(escalation)||escalation<1||escalation>10080||!actor)
-   return res.status(400).json({ok:false,message:'Reminder must be 1–120 minutes, escalation 1–10080 minutes, and staff name is required.'});
-  try{
-   await schema(pool);
-   await pool.execute('UPDATE wf_response_config SET reminder_minutes=?,escalation_minutes=?,updated_by=? WHERE config_id=1',[reminder,escalation,actor]);
-   await pool.execute(`INSERT INTO wf_response_audit(mobile,action,actor,reason,pending_message_id) VALUES ('','SETTINGS',?,?,0)`,[actor,`Reminder ${reminder} min; escalation ${escalation} min; 24/7`]);
-   res.json({ok:true,settings:await config(pool)});
-  }catch(err){console.error('[WF RESPONSE SETTINGS]',err);res.status(500).json({ok:false,message:'Could not save reminder settings.'});}
+  const actor=String(req.wfUser.displayName||req.wfUser.username||'Admin').slice(0,100);
+  if(!Number.isSafeInteger(reminder)||reminder<1||reminder>120||!Number.isSafeInteger(escalation)||escalation<1||escalation>10080)
+   return res.status(400).json({ok:false,message:'Reminder must be 1–120 minutes; escalation must be 1–10080 minutes.'});
+  let conn;try{
+   await schema(pool);conn=await pool.getConnection();await conn.beginTransaction();
+   await conn.execute('UPDATE wf_response_config SET reminder_minutes=?,escalation_minutes=?,updated_by=? WHERE config_id=1',[reminder,escalation,actor]);
+   await conn.execute(`INSERT INTO wf_response_audit(mobile,action,actor,reason,pending_message_id) VALUES ('','SETTINGS',?,?,0)`,[actor,`Reminder ${reminder} min; escalation ${escalation} min; 24/7`]);
+   await conn.commit();res.json({ok:true,settings:{reminderMinutes:reminder,escalationMinutes:escalation,updatedBy:actor},actor});
+  }catch(err){if(conn)await conn.rollback().catch(()=>{});console.error('[WF RESPONSE SETTINGS]',err?.message);res.status(500).json({ok:false,message:'Could not save reminder settings. Please retry.'});}finally{conn?.release();}
  });
  app.get(base+'/response-monitor/message-status/:mobile',auth,testOnly,async(req,res)=>{
   const mobile=digits(req.params.mobile);

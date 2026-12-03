@@ -3,7 +3,10 @@ var WF_API_ORIGIN = String(window.WAYFORWARD_API_ORIGIN || '').replace(/\/$/, ''
 const $=id=>document.getElementById(id);
 const state={logged:false,mobile:'',conversations:[],data:{clients:[],cases:[],tasks:[],today:''},messagesSignature:'',sending:false,closedThroughId:0,closedMobile:'',view:'chat',listFilter:'all',masterScope:'all',masterRows:[],newClient:false,editingCase:null,editingTask:null,loading:false,documents:[],templates:[],localTemplates:[],canReply:false,selectedSavedBody:"",savedMessageAutofill:false};
 const fmtDate=d=>d?String(d).slice(0,10):'';
-const displayTime=d=>{try{return new Date(d).toLocaleString('en-IN',{dateStyle:'short',timeStyle:'short'});}catch{return '';}};
+const displayTime=d=>{try{return new Date(d).toLocaleString('en-IN',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Kolkata'});}catch{return '';}};
+const chatTimeValue=d=>{const n=d?new Date(d).getTime():NaN;return Number.isFinite(n)?n:-Infinity;};
+function compareChatOrder(a,b){const at=chatTimeValue(a.last_at),bt=chatTimeValue(b.last_at);if(at!==bt)return at>bt?-1:1;if(at!==-Infinity){const ai=BigInt(/^\d+$/.test(String(a.latest_id))?a.latest_id:0),bi=BigInt(/^\d+$/.test(String(b.latest_id))?b.latest_id:0);if(ai!==bi)return ai>bi?-1:1;}return String(a.client_name||'').localeCompare(String(b.client_name||''))||String(a.mobile||'').localeCompare(String(b.mobile||''));}
+const chatDay=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
 const normalized=v=>String(v??'').trim().toLowerCase();
 const digits=v=>String(v??'').replace(/\D/g,'');
 const validMobile=v=>/^\d{8,15}$/.test(digits(v));
@@ -22,12 +25,12 @@ async function api(route,method='GET',payload){
  if(!res.ok||!body.ok){if(res.status===401)showLogin();throw Error(body.message||'Server error ('+res.status+')');}
  return body;
 }
-function showLogin(){$('login').style.display='block';$('app').style.display='none';$('logout').style.display='none';state.logged=false;document.dispatchEvent(new CustomEvent('wf3:reset'));}
+function showLogin(){$('login').style.display='block';$('app').style.display='none';$('logout').style.display='none';state.logged=false;listRequest++;document.dispatchEvent(new CustomEvent('wf3:reset'));}
 function showApp(){$('login').style.display='none';$('app').style.display='block';$('logout').style.display='inline-block';state.logged=true;}
 function option(select,value,label){select.add(new Option(label,value));}
 function setOptions(select,items,placeholder){const previous=select.value;select.replaceChildren(new Option(placeholder,''));items.forEach(x=>option(select,x,x));if([...select.options].some(o=>o.value===previous))select.value=previous;}
 function switchView(name){if(state.view==='master'&&name!=='master'){if(window.WFMaster&&!window.WFMaster.allowLeave())return false;window.WFMaster?.leaveMaster();}state.view=name;for(const [id,view] of [['chatView','chat'],['profileView','profile'],['casesView','cases'],['followupsView','followups'],['documentsView','documents'],['phase3View','phase3'],['masterView','master'],['billingView','billing'],['notesView','notes']])$(id).classList.toggle('active',view===name);document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('selected',b.dataset.view===name));document.dispatchEvent(new CustomEvent('wf3f:view',{detail:{name,mobile:state.mobile}}));if(name==='notes'){updateNotesClient();void loadThread();}return true;}
-function allKnownClients(){const m=new Map();state.data.clients.forEach(c=>m.set(c.mobile,{...c}));state.conversations.forEach(c=>m.set(c.mobile,{...c,...m.get(c.mobile),mobile:c.mobile,unread:c.unread,last_text:c.last_text,latest_id:c.latest_id,last_at:c.last_at,last_direction:c.last_direction}));for(const r of state.masterRows||[]){for(const mobile of new Set([r.primary_mobile,...String(r.linked_mobiles||'').split(',')].filter(Boolean))){const prior=m.get(mobile);m.set(mobile,{...prior,mobile,client_name:r.client_name||prior?.client_name});}}return [...m.values()].sort((a,b)=>Number(b.latest_id||0)-Number(a.latest_id||0)||String(a.client_name||'').localeCompare(String(b.client_name||'')));}
+function allKnownClients(){const m=new Map();state.data.clients.forEach(c=>m.set(c.mobile,{...c}));state.conversations.forEach(c=>m.set(c.mobile,{...c,...m.get(c.mobile),mobile:c.mobile,unread:c.unread,last_text:c.last_text,latest_id:c.latest_id,last_at:c.last_at,last_direction:c.last_direction}));for(const r of state.masterRows||[]){for(const mobile of new Set([r.primary_mobile,...String(r.linked_mobiles||'').split(',')].filter(Boolean))){const prior=m.get(mobile);m.set(mobile,{...prior,mobile,client_name:r.client_name||prior?.client_name});}}return [...m.values()].sort(compareChatOrder);}
 function selectKpi(which){document.querySelectorAll('[data-kpi]').forEach(x=>x.classList.toggle('selected',x.dataset.kpi===which));if(which==='today'||which==='overdue'||which==='pending'){$('dueScope').value=which==='pending'?'all':which;switchView('followups');renderFollowups();}else if(which==='cases'){switchView('cases');$('caseScope').value='all';renderCases();}else{state.listFilter='all';switchView('chat');drawList();}}
 function drawList(){const target=$('conversations');target.replaceChildren();const q=normalized($('search').value);const items=allKnownClients().filter(c=>{
  const registered=(state.masterRows||[]).find(r=>r.primary_mobile===c.mobile||String(r.linked_mobiles||'').split(',').includes(c.mobile));
@@ -41,7 +44,7 @@ function drawList(){const target=$('conversations');target.replaceChildren();con
  items.forEach(c=>{
   const unread=Number(c.unread||0);
   const button=document.createElement('button');
-  button.type='button';button.className='clientitem'+(c.mobile===state.mobile?' active':'');
+  button.type='button';button.className='clientitem'+(c.mobile===state.mobile?' active':'')+(unread?' has-unread':'');
   button.setAttribute('aria-label',(c.client_name||('+'+c.mobile))+' conversation'+(unread?' – '+unread+' unread messages':''));
   const avatar=document.createElement('span');avatar.className='chat-avatar'+(unread?' is-unread':'');avatar.setAttribute('aria-hidden','true');
   const name=String(c.client_name||'').trim();
@@ -52,7 +55,7 @@ function drawList(){const target=$('conversations');target.replaceChildren();con
   const contact=document.createElement('strong');contact.className='chat-name';contact.textContent=name||('+'+c.mobile);
   const when=document.createElement('span');when.className='chat-time'+(unread?' unread':'');
   if(c.last_at){const date=new Date(c.last_at);if(!Number.isNaN(date.getTime())){
-   const today=new Date();when.textContent=date.toDateString()===today.toDateString()?date.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):date.toLocaleDateString('en-IN',{day:'2-digit',month:'short'});
+   const today=new Date();when.textContent=chatDay(date)===chatDay(today)?date.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit',timeZone:'Asia/Kolkata'}):date.toLocaleDateString('en-IN',{day:'2-digit',month:'short',timeZone:'Asia/Kolkata'});
   }}
   top.append(contact,when);
   const bottom=document.createElement('span');bottom.className='chat-bottom';
@@ -183,7 +186,7 @@ function renderWorkspace(){const c=currentClient();$('selectedMobile').textConte
  renderClientCases();renderClientTasks();fillCaseSelect($('taskCase').value);fillDocumentCases();updateNotesClient();
 }
 function setMobile(mobile){if(window.WFMaster&&!window.WFMaster.allowLeave())return false;window.WFMaster?.clearOffice();if(state.mobile!==mobile){clearChatFile();$('reply').value='';$('reply').disabled=true;$('send').disabled=true;renderMessages([]);wf3jExpandedJob=null;wf3jFilter='ACTIVE';$('notes').textContent='Loading notes…';$('note').value='';}state.mobile=mobile;state.newClient=false;state.canReply=false;updateChatFile();state.messagesSignature='';state.closedThroughId=0;state.closedMobile='';updateSavedMessageAvailability();window.WFRightDashboard?.show('client');renderWorkspace();drawList();loadDocuments();loadTemplateConsent();document.dispatchEvent(new CustomEvent('wf3f:client',{detail:{mobile}}));window.WFMaster?.selectionChanged();return true;}
-async function selectClient(mobile,{keepView=false}={}){if(!setMobile(mobile))return false;$('current').textContent=clientName(mobile)+' · +'+mobile;$('details').textContent='Wayforward conversation';$('saveMessage').textContent='';clearCase();clearTask();if(!keepView)switchView('chat');await loadThread();if(state.mobile!==mobile)return false;if(!keepView&&state.conversations.some(c=>c.mobile===mobile)){try{await api('read','POST',{mobile});}catch(e){status(e.message,true);}await loadList();}return true;}
+async function selectClient(mobile,{keepView=false}={}){if(!setMobile(mobile))return false;$('current').textContent=clientName(mobile)+' · +'+mobile;$('details').textContent='Wayforward conversation';$('saveMessage').textContent='';clearCase();clearTask();if(!keepView)switchView('chat');await loadThread();if(state.mobile!==mobile)return false;if(!keepView&&state.conversations.some(c=>c.mobile===mobile))await loadList();return true;}
 async function closeChatMessage(mobile,messageId,button){
  if(!validMobile(mobile)||!Number.isSafeInteger(Number(messageId))||Number(messageId)<1)return;
  if(!confirm('Close the conversation through this message? Earlier incoming messages will no longer trigger unanswered reminders. A NEW incoming message will trigger reminders again.'))return;
@@ -235,8 +238,10 @@ function renderMessages(rows){
 function updateNotesClient(){const mobile=state.mobile;$('notesClient').textContent=mobile?clientName(mobile)+' · +'+mobile:'Select a client to view notes.';$('addNote').disabled=!validMobile(mobile)||noteSaving;$('note').disabled=!validMobile(mobile);$('refreshNotes').disabled=!validMobile(mobile);if(!mobile)$('notes').textContent='Select a client.';}
 let noteSaving=false;
 function renderNotes(rows){const dest=$('notes');dest.replaceChildren();if(!rows?.length){dest.textContent='No internal notes.';return;}for(const n of [...rows].reverse()){const item=document.createElement('div');item.className='note';item.style.whiteSpace='pre-wrap';item.textContent=n.note_text;const small=document.createElement('small');small.textContent=(n.author||'Staff')+' · '+new Date(n.created_at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});item.append(small);dest.append(item);}}
-async function loadThread(){if(!state.mobile||state.sending)return;const mobile=state.mobile;try{const [data,closeInfo]=await Promise.all([api('thread/'+encodeURIComponent(mobile)),api('response-monitor/message-status/'+encodeURIComponent(mobile)).catch(()=>({ok:false}))]);if(!state.logged||mobile!==state.mobile)return;state.closedThroughId=Number(closeInfo.resolvedThroughId||0);state.closedMobile=mobile;const signature=data.rows.map(m=>m.id+':'+m.delivery_status+':'+(m.media_status||'')).join('|')+'|closed:'+state.closedThroughId;if(signature!==state.messagesSignature){renderMessages(data.rows);state.messagesSignature=signature;}renderNotes(data.notes);state.canReply=!!data.canReply;$('reply').disabled=!data.canReply;$('send').disabled=!data.canReply;updateChatFile();updateSavedMessageAvailability();alertMsg(data.canReply?'':'Free-form WhatsApp replies require a recent inbound message within the customer-service window.');}catch(e){if(state.logged&&mobile===state.mobile){alertMsg(e.message);if(state.view==='notes')$('notes').textContent='Unable to load notes: '+e.message;}}}
-async function loadList(){if(!state.logged)return;try{const result=await api('conversations');state.conversations=result.rows||[];drawList();}catch(e){status(e.message,true);}}
+async function loadThread(){if(!state.mobile||state.sending)return;const mobile=state.mobile;try{const [data,closeInfo]=await Promise.all([api('thread/'+encodeURIComponent(mobile)),api('response-monitor/message-status/'+encodeURIComponent(mobile)).catch(()=>({ok:false}))]);if(!state.logged||mobile!==state.mobile)return;state.closedThroughId=Number(closeInfo.resolvedThroughId||0);state.closedMobile=mobile;const signature=data.rows.map(m=>m.id+':'+m.delivery_status+':'+(m.media_status||'')).join('|')+'|closed:'+state.closedThroughId;if(signature!==state.messagesSignature){renderMessages(data.rows);state.messagesSignature=signature;}else if(state.view==='chat'&&!document.hidden){document.dispatchEvent(new CustomEvent('wf3f:readers-refresh',{detail:{mobile}}));}renderNotes(data.notes);state.canReply=!!data.canReply;$('reply').disabled=!data.canReply;$('send').disabled=!data.canReply;updateChatFile();updateSavedMessageAvailability();alertMsg(data.canReply?'':'Free-form WhatsApp replies require a recent inbound message within the customer-service window.');}catch(e){if(state.logged&&mobile===state.mobile){alertMsg(e.message);if(state.view==='notes')$('notes').textContent='Unable to load notes: '+e.message;}}}
+let listRequest=0;
+async function loadList(){if(!state.logged)return;const token=++listRequest;try{const result=await api('conversations');if(!state.logged||token!==listRequest)return;state.conversations=result.rows||[];drawList();}catch(e){if(token===listRequest&&state.logged)status(e.message,true);}}
+document.addEventListener('wf3f:reads-saved',()=>{if(state.logged){void loadList();void refreshResponseMonitor(false);}});
 async function refreshData(){if(!state.logged||state.loading)return;state.loading=true;try{const result=await api('dashboard-data');state.data=result;refreshFilters();renderKPIs();renderCases();renderFollowups();fillDocumentCases();renderDocuments();if(!document.activeElement?.closest('#right form')&&!document.activeElement?.closest('#clientForm')&&!state.newClient)renderWorkspace();else{renderClientCases();renderClientTasks();}drawList();status('Updated');}catch(e){status(e.message,true);}finally{state.loading=false;}}
 async function refreshAll(){await Promise.all([loadList(),refreshData()]);if(state.mobile)await loadThread();}
 function revealRight(){const el=$('right');if(el.classList.contains('collapsed')){$('layout').classList.remove('collapsed');el.classList.remove('collapsed');$('togglePanel').textContent='Hide client panel';}}
@@ -402,7 +407,7 @@ setInterval(async()=>{if(!state.logged||document.hidden)return;await refreshData
 /* ===========================================================
    Phase 2E: Unanswered incoming WhatsApp messages
    =========================================================== */
-const responseState={rows:[],alerts:[],selected:'',shown:new Set(),loading:false,settingsInitialized:false};
+const responseState={rows:[],alerts:[],selected:'',shown:new Set(),loading:false};
 const pendingFor=m=>responseState.rows.find(x=>x.mobile===m);
 function responseLabel(r){return r.read?'Read · not answered':'Unread · not answered';}
 function responsePopup(open){$('responseModal').classList.toggle('visible',open);}
@@ -468,11 +473,6 @@ async function refreshResponseMonitor(showNew=true){
   $('responseEscalated').textContent='Escalations: '+data.summary.escalated;
   const settings=data.settings||{reminderMinutes:2,escalationMinutes:180};
   $('responseMode').textContent='24/7 · every '+settings.reminderMinutes+' min · escalate after '+settings.escalationMinutes+' min';
-  if(!responseState.settingsInitialized || document.activeElement!==$('reminderMinutes') && document.activeElement!==$('escalationMinutes')){
-   $('reminderMinutes').value=settings.reminderMinutes;
-   $('escalationMinutes').value=settings.escalationMinutes;
-   responseState.settingsInitialized=true;
-  }
   paintResponseList();drawList();
   if(showNew&&!document.hidden&&!document.getElementById('wf4cDialog')){
    const pendingEvents=responseState.alerts.filter(a=>!a.is_snoozed);
@@ -516,23 +516,35 @@ $('responseDismiss').onclick=()=>responsePopup(false);
 $('responseOpen').onclick=()=>openResponseChat(responseState.selected);
 $('responseSnooze').onclick=()=>responseAction('SNOOZE');
 $('responseResolve').onclick=()=>responseAction('RESOLVE');
-$('responseConfigForm').onsubmit=async(e)=>{
- e.preventDefault();
- const reminderMinutes=Number($('reminderMinutes').value);
- const escalationMinutes=Number($('escalationMinutes').value);
- const actor=$('responseSettingsActor').value.trim();
- if(!Number.isSafeInteger(reminderMinutes)||reminderMinutes<1||reminderMinutes>120 || !Number.isSafeInteger(escalationMinutes)||escalationMinutes<1||escalationMinutes>10080 || !actor){
-  $('responseSettingsMessage').textContent='Enter valid intervals and staff name.';return;
- }
- $('saveResponseSettings').disabled=true;
- try{
-  const result=await api('response-monitor/settings','POST',{reminderMinutes,escalationMinutes,actor});
-  $('responseSettingsMessage').textContent='Saved for all staff · '+result.settings.reminderMinutes+' min reminders · 24/7';
-  responseState.settingsInitialized=false;
-  await refreshResponseMonitor(false);
- }catch(err){$('responseSettingsMessage').textContent=err.message;}
- finally{$('saveResponseSettings').disabled=false;}
-};
+// Settings are loaded only when opened/reloaded, never by background monitoring polls.
+(function installSettings(){
+ const dlg=$('wfSettingsModal'),gear=$('wfSettingsGear'),app=$('app');
+ if(!dlg||!gear||!app)return;
+ const form=$('responseConfigForm'),rem=$('reminderMinutes'),esc=$('escalationMinutes'),unit=$('escalationUnit'),save=$('saveResponseSettings'),reload=$('reloadResponseSettings'),notice=$('responseSettingsMessage'),actor=$('responseSettingsActor'),summary=$('responseSettingsSummary');
+ let ready=false,dirty=false,busy=false,epoch=0,sessionAdmin=false;
+ const isAdmin=()=>state.logged&&sessionAdmin;
+ const amount=()=>{const raw=Number(esc.value)*(unit.value==='hours'?60:1),rounded=Math.round(raw);return {reminderMinutes:Number(rem.value),escalationMinutes:Math.abs(raw-rounded)<1e-7?rounded:raw};};
+ const valid=()=>{const a=amount();return rem.value!==''&&esc.value!==''&&Number.isSafeInteger(a.reminderMinutes)&&a.reminderMinutes>=1&&a.reminderMinutes<=120&&Number.isSafeInteger(a.escalationMinutes)&&a.escalationMinutes>=1&&a.escalationMinutes<=10080;};
+ function controls(){rem.disabled=esc.disabled=unit.disabled=!ready||busy;save.disabled=!ready||busy||!dirty||!valid();reload.disabled=busy;summary.textContent=ready&&valid()?'Reminder every '+amount().reminderMinutes+' min · escalation after '+amount().escalationMinutes+' min · 24/7':'';}
+ function message(text,error=false){notice.textContent=text;notice.style.color=error?'#b52b38':'#166534';}
+ function populate(s,name){rem.value=s.reminderMinutes;unit.value='minutes';esc.value=s.escalationMinutes;esc.min='1';esc.max='10080';esc.step='1';actor.textContent='Changed by: '+(name||s.updatedBy||'Admin')+(s.updatedBy?' · Last saved by '+s.updatedBy:'');ready=true;dirty=false;controls();}
+ function selectTab(name){for(const t of dlg.querySelectorAll('[data-wf-settings-tab]')){const active=t.dataset.wfSettingsTab===name;t.classList.toggle('selected',active);t.setAttribute('aria-pressed',String(active));}for(const panel of dlg.querySelectorAll('[data-wf-settings-panel]'))panel.hidden=panel.dataset.wfSettingsPanel!==name;}
+ for(const tab of dlg.querySelectorAll('[data-wf-settings-tab]'))tab.onclick=()=>selectTab(tab.dataset.wfSettingsTab);
+ function reset(){epoch++;ready=dirty=busy=false;sessionAdmin=false;gear.hidden=true;if(dlg.open)dlg.close();controls();}
+ function setRole(user){sessionAdmin=user?.role==='ADMIN';gear.hidden=!isAdmin();if(!isAdmin()&&dlg.open){epoch++;ready=dirty=busy=false;dlg.close();}}
+ document.addEventListener('wf3:role',e=>setRole(e.detail?.user));document.addEventListener('wf3:updated',e=>setRole(e.detail?.user));document.addEventListener('wf3:reset',reset);
+ // Recover visibility if the role event preceded this script.
+ sessionAdmin=app.classList.contains('wf3-admin')&&!app.classList.contains('wf3-employee');gear.hidden=!isAdmin();
+ async function load(){const token=++epoch;ready=false;busy=true;controls();message('Loading saved settings…');try{const r=await api('response-monitor/settings');if(token!==epoch||!dlg.open||!isAdmin())return;populate(r.settings,r.actor);message('Loaded saved settings.');}catch(e){if(token===epoch)message(e.message,true);}finally{if(token===epoch){busy=false;controls();}}}
+ gear.onclick=()=>{if(!isAdmin()||dlg.open)return;selectTab('reminders');dlg.showModal();void load();};
+ function close(){if(busy)return;if(dirty&&!window.confirm('Discard unsaved reminder settings?'))return;dlg.close();}
+ $('wfSettingsClose').onclick=close;dlg.addEventListener('cancel',e=>{e.preventDefault();close();});dlg.addEventListener('click',e=>{if(e.target===dlg)close();});dlg.addEventListener('close',()=>{epoch++;ready=dirty=busy=false;controls();});
+ reload.onclick=()=>{if(!dirty||window.confirm('Discard unsaved changes and reload?'))void load();};
+ for(const input of [rem,esc])input.addEventListener('input',()=>{dirty=true;message('Unsaved changes.');controls();});
+ unit.onchange=()=>{const previous=unit.value==='hours'?Number(esc.value)/60:Number(esc.value)*60;esc.min=unit.value==='hours'?String(1/60):'1';esc.max=unit.value==='hours'?'168':'10080';esc.step=unit.value==='hours'?'any':'1';esc.value=String(Number(previous.toFixed(10)));dirty=true;controls();};
+ form.onsubmit=async e=>{e.preventDefault();if(!isAdmin()||!ready||busy||!valid())return;const token=epoch;busy=true;controls();message('Saving…');try{const result=await api('response-monitor/settings','POST',amount());if(token!==epoch||!dlg.open)return;populate(result.settings,result.actor);message('Saved for all staff · '+result.settings.reminderMinutes+' min reminders · escalation after '+result.settings.escalationMinutes+' min.');$('responseMode').textContent='24/7 · every '+result.settings.reminderMinutes+' min · escalate after '+result.settings.escalationMinutes+' min';void refreshResponseMonitor(false);}catch(err){if(token===epoch){dirty=true;message(err.message,true);}}finally{if(token===epoch){busy=false;controls();}}};
+ controls();
+})();
 setInterval(()=>{if(state.logged)refreshResponseMonitor(true);},20000);
 // Startup / sign-in monitor hydration without modifying existing login implementation.
 $('loginForm').addEventListener('submit',()=>setTimeout(()=>{if(state.logged)refreshResponseMonitor(true);},1400));

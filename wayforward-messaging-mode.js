@@ -12,9 +12,19 @@ export function windowOpen(last,now=Date.now()){
  const t=last?new Date(last).getTime():NaN,age=now-t;
  return Number.isFinite(t)&&age>=0&&age<23*3600000;
 }
-// Production free-form sends require explicit recorded consent, not just an inbound message.
+// Business-initiated messaging requires recorded consent.
 export async function productionConsent(pool,mobile){
  if(!isProduction())return isTest();
  const [[row]]=await pool.execute('SELECT opted_in FROM wf_template_consent WHERE mobile=?',[mobile]);
  return Number(row?.opted_in)===1;
+}
+
+// A customer-initiated service reply may use an open service window without a separate
+// consent record. An explicit negative/withdrawn consent record always blocks it.
+export async function serviceReplyAllowed(pool,mobile,last,now=Date.now()){
+ if(!recipientAllowed(mobile)||!windowOpen(last,now))return false;
+ if(isTest())return true;
+ if(!isProduction())return false;
+ const [[row]]=await pool.execute('SELECT opted_in FROM wf_template_consent WHERE mobile=?',[mobile]);
+ return row==null||Number(row.opted_in)===1;
 }

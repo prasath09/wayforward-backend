@@ -1,4 +1,4 @@
-import {messagingMode,isTest,messagingEnabled,recipientAllowed,recipientError,windowOpen,productionConsent} from './wayforward-messaging-mode.js';
+import {messagingMode,isTest,messagingEnabled,recipientAllowed,recipientError,windowOpen,serviceReplyAllowed} from './wayforward-messaging-mode.js';
 import {installCoexistence} from './wayforward-coexistence.js';
 import {installMediaSend} from './wayforward-media-send.js';
 import {consentVersion} from './wayforward-shared-client.js';
@@ -297,13 +297,17 @@ export function installWayforwardCRM(app,pool){
  app.get(base+'/conversations',auth,testOnly,async(req,res)=>{
   try{
    await ensureSchema(pool);
-   // The *test number* is shared. Textile and audit-office metadata are never joined or copied.
-   const [rows]=await pool.query(`SELECT m.mobile,MAX(m.id) latest_id,MAX(m.created_at) last_at,
+   await ensurePhase3F(pool);
+   // Use the actual latest message by timestamp, not the most recently inserted row.
+   const [rows]=await pool.query(`SELECT m.mobile,
+    (SELECT x.id FROM whatsapp_messages x WHERE x.mobile=m.mobile ORDER BY x.created_at DESC,x.id DESC LIMIT 1) latest_id,MAX(m.created_at) last_at,
     (SELECT x.body_text FROM whatsapp_messages x WHERE x.mobile=m.mobile ORDER BY x.created_at DESC,x.id DESC LIMIT 1) last_text,
+    (SELECT x.direction FROM whatsapp_messages x WHERE x.mobile=m.mobile ORDER BY x.created_at DESC,x.id DESC LIMIT 1) last_direction,
     COALESCE(w.client_name,'') client_name,COALESCE(w.service,'') service,
     COALESCE(w.assigned_to,'') assigned_to,COALESCE(w.stage,'ENQUIRY') stage,
     COALESCE(w.conversation_state,'OPEN') conversation_state,
-    w.next_followup, SUM(CASE WHEN m.direction='inbound' AND m.id>COALESCE(w.last_read_id,0) THEN 1 ELSE 0 END) unread
+    w.next_followup, SUM(CASE WHEN m.direction='inbound' AND m.id>COALESCE(w.last_read_id,0)
+      AND NOT EXISTS (SELECT 1 FROM wf_message_read_audit a WHERE a.message_id=m.id AND a.mobile=m.mobile) THEN 1 ELSE 0 END) unread
     FROM whatsapp_messages m LEFT JOIN wf_clients w ON w.mobile=m.mobile
     GROUP BY m.mobile,w.client_name,w.service,w.assigned_to,w.stage,w.conversation_state,w.next_followup,w.last_read_id
     ORDER BY last_at DESC,latest_id DESC LIMIT 200`);
@@ -544,9 +548,9 @@ export function installWayforwardCRM(app,pool){
   if(!/^\d+$/.test(phone)||!token||!/^v\d+\.\d+$/.test(version))return res.status(503).json({ok:false,message:'Meta WhatsApp configuration is incomplete.'});
   try{
    await ensurePhase2CD(pool);await ensure4C(pool);
-   if(!await productionConsent(pool,mobile))return res.status(403).json({ok:false,message:'Record customer communication consent in Client Profile before sending.'});
    const [[last]]=await pool.execute("SELECT MAX(created_at) last_at FROM whatsapp_messages WHERE mobile=? AND direction='inbound'",[mobile]);
    if(!windowOpen(last?.last_at))return res.status(409).json({ok:false,message:'Customer-service window expired. Ask the recipient to message first; use an approved template if available.'});
+   if(!await serviceReplyAllowed(pool,mobile,last?.last_at))return res.status(403).json({ok:false,message:'Customer has declined or withdrawn communication consent, or the reply is no longer eligible.'});
    const r=await fetch(`https://graph.facebook.com/${version}/${phone}/messages`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:mobile,type:'text',text:{preview_url:false,body}}),signal:AbortSignal.timeout(15000)});
    const json=await r.json().catch(()=>({}));
    if(!r.ok)return res.status(502).json({ok:false,message:'Meta rejected the reply.',metaError:json?.error?.message||'Unknown Meta error'});

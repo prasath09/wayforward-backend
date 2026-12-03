@@ -1,4 +1,4 @@
-import {recipientAllowed,recipientError,windowOpen,productionConsent} from './wayforward-messaging-mode.js';
+import {recipientAllowed,recipientError,windowOpen,serviceReplyAllowed} from './wayforward-messaging-mode.js';
 import crypto from 'node:crypto';
 import {communicationScope} from './wayforward-communication-policy.js';
 import {ensure4D} from './wayforward-phase4d.js';
@@ -16,12 +16,12 @@ export function installMediaSend(app,pool,auth,origin,testOnly){
   try{
    if(!await communicationScope(pool,req.wfUser,mobile,null,{legacy:true}))return fail(res,403,'Recipient is outside authorized direct-client scope.');
    if(!recipientAllowed(mobile))return fail(res,403,recipientError());
-   if(!await productionConsent(pool,mobile))return fail(res,403,'Record customer communication consent in Client Profile before sending.');
    const phone=env('WHATSAPP_PHONE_NUMBER_ID'),token=env('WHATSAPP_ACCESS_TOKEN'),version=env('WHATSAPP_GRAPH_VERSION')||'v25.0';
    if(!/^\d+$/.test(phone)||!token||!/^v\d+\.\d+$/.test(version))return fail(res,503,'Meta WhatsApp configuration is incomplete.');
    await ensure4D(pool);await ensure4C(pool);
    const [[last]]=await pool.execute("SELECT MAX(created_at) last_at FROM whatsapp_messages WHERE mobile=? AND direction='inbound'",[mobile]);
    if(!windowOpen(last?.last_at))return fail(res,409,'Customer-service window expired. Ask the recipient to message first.');
+   if(!await serviceReplyAllowed(pool,mobile,last?.last_at))return fail(res,403,'Customer has declined or withdrawn communication consent, or the reply is no longer eligible.');
    const [[usage]]=await pool.query("SELECT COALESCE(SUM(byte_size),0) used FROM wf_media4d WHERE status='READY'");
    const quota=Math.min(1024,Math.max(10,Number(env('WF_MEDIA_TOTAL_MB'))||100))*1024*1024;
    if(Number(usage.used)+f.data.length>quota)return fail(res,409,'Private attachment storage limit reached. Contact Admin.');
@@ -29,9 +29,9 @@ export function installMediaSend(app,pool,auth,origin,testOnly){
    const form=new FormData();form.append('messaging_product','whatsapp');form.append('type',f.mime);form.append('file',new Blob([f.data],{type:f.mime}),f.filename);
    const upload=await fetch(root+'/media',{method:'POST',headers,body:form,redirect:'error',signal:AbortSignal.timeout(30000)});const u=await upload.json().catch(()=>({}));
    if(!upload.ok||!/^\d+$/.test(String(u.id||'')))return fail(res,502,'Meta upload rejected: '+String(u.error?.message||'No media ID returned').slice(0,300));metaId=String(u.id);
-   if(!await productionConsent(pool,mobile))return fail(res,403,'Consent withdrawn before attachment send.');
    const [[latest]]=await pool.execute("SELECT MAX(created_at) last_at FROM whatsapp_messages WHERE mobile=? AND direction='inbound'",[mobile]);
    if(!windowOpen(latest?.last_at))return fail(res,409,'Customer-service window expired before attachment send.');
+   if(!await serviceReplyAllowed(pool,mobile,latest?.last_at))return fail(res,403,'Customer consent or reply eligibility changed before attachment send.');
    const media={id:metaId,...(f.type==='document'?{filename:f.filename}:{}),...(f.caption?{caption:f.caption}:{})};
    const r=await fetch(root+'/messages',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:mobile,type:f.type,[f.type]:media}),redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>({}));
    if(!r.ok)return fail(res,502,'Meta rejected attachment: '+String(j.error?.message||'Unknown API error').slice(0,300));sentId=j.messages?.[0]?.id;

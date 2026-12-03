@@ -1,3 +1,4 @@
+import {observeReadDiagnostics} from './wayforward-read-diagnostics.js';
 import {captureCoexistence} from './wayforward-coexistence.js';
 import {captureMedia} from './wayforward-phase4d.js';
 import crypto from 'node:crypto';
@@ -112,6 +113,7 @@ export function installWhatsApp(app,pool) {
       if(payload?.sample?.field==='smb_message_echoes')console.info('[WF COEXISTENCE]',{field:'smb_message_echoes',outcome:'dashboard_sample_not_projected'});
       // Message IDs are unique, so duplicate webhook retries are safe.
       // Do not mark a webhook processed before its messages are persisted.
+      try { observeReadDiagnostics(payload); } catch { console.warn('[WF READ DIAG] observer_failed'); }
       await handleWebhook(pool,payload);
       res.sendStatus(200);
     } catch(e) { console.error('WhatsApp webhook failed:',e.code||'UNKNOWN'); res.sendStatus(500); }

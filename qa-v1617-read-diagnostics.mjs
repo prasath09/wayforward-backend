@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {observeReadDiagnostics} from './wayforward-read-diagnostics.js';
+Object.assign(process.env,{WF_COEXISTENCE_WABA_ID:'123',WF_COEXISTENCE_PHONE_ID:'456',WF_MOBILE_READ_DIAGNOSTICS:'false'});
+const records=[];const log=(_,v)=>records.push(v);const event=(field,value)=>({entry:[{id:'123',changes:[{field,value:{metadata:{phone_number_id:'456'},...value}}]}]});
+const run=p=>{records.length=0;observeReadDiagnostics(p,log);return records};
+assert.equal(run(event('messages',{})).length,0);process.env.WF_MOBILE_READ_DIAGNOSTICS='true';
+let r=run(event('messages',{statuses:[{status:'read',id:'SECRET_ID',recipient_id:'919876543210'}]}))[0];assert.deepEqual(r.statusTypes,['read']);assert.equal(r.outcome,'matched_account');assert(!JSON.stringify(r).includes('SECRET_ID'));assert(!JSON.stringify(r).includes('919876543210'));
+r=run(event('smb_app_state_sync',{state_sync:[{type:'chat',action:'read',read_at:'1234567',private_name:'PRIVATE'}]}))[0];assert.deepEqual(r.stateTypes,['chat']);assert.deepEqual(r.stateActions,['read']);assert(r.paths.includes('value.state_sync[].read_at'));assert(!JSON.stringify(r).includes('PRIVATE'));assert(!JSON.stringify(r).includes('private_name'));
+r=run(event('smb_message_echoes',{message_echoes:[{text:{body:'PRIVATE_BODY'}}]}))[0];assert.equal(r.counts.echoes,1);assert(!JSON.stringify(r).includes('PRIVATE_BODY'));
+r=run(event('messages',{metadata:{phone_number_id:'999'}}))[0];assert.equal(r.outcome,'account_mismatch_or_missing_metadata');assert(!r.paths);
+r=run({sample:{field:'smb_message_echoes'}})[0];assert.equal(r.outcome,'dashboard_sample_not_evidence');
+r=run(event('new_field',{read_receipts:[{id:'PRIVATE'}]}))[0];assert(r.field.startsWith('unknown_'));assert(r.paths.includes('value.read_receipts[].id'));
+console.log('PASS: disabled, outbound status, state sync, echo, mismatch, sample, unknown event and privacy checks');

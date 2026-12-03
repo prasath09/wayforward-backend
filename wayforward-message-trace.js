@@ -1,0 +1,17 @@
+// Temporary, opt-in trace. No message content, credentials, attachments or full phone numbers.
+import {createHash} from 'node:crypto';
+const env=k=>String(process.env[k]||'').trim();
+const list=x=>Array.isArray(x)?x:[];
+const token=x=>typeof x==='string'&&/^[a-zA-Z0-9_.:-]{1,40}$/.test(x)?x:'unknown';
+const id=x=>typeof x==='string'&&/^wamid\.[A-Za-z0-9_+\/=.-]{1,250}$/.test(x)?x:null;
+const mask=x=>String(x||'').replace(/\D/g,'').slice(-4);
+const time=x=>/^\d{1,13}$/.test(String(x??''))?String(x):null;
+const active=()=>env('WF_MESSAGE_TRACE')==='true';
+const target=()=>env('WF_MESSAGE_TRACE_MOBILE');
+const selected=x=>/^\d{8,15}$/.test(target())&&String(x||'').replace(/\D/g,'')===target();
+const emit=(stage,data,logger=console.info)=>logger('[WF MSG TRACE]',JSON.stringify({stage,at:new Date().toISOString(),...data}));
+const status=x=>['read','unread','sent','delivered','accepted','received','failed','pending','unknown','seen'].includes(String(x).toLowerCase())?String(x).toLowerCase():null;
+export function traceIngress(payload,logger=console.info){if(!active())return;emit('SIGNED_WEBHOOK',{entries:list(payload?.entry).length,fields:list(payload?.entry).flatMap(e=>list(e.changes).map(c=>token(c.field))).slice(0,50)},logger);}
+export async function traceWebhookRows(pool,payload,stage,logger=console.info){if(!active()||!/^\d{8,15}$/.test(target()))return;const waba=env('WHATSAPP_WABA_ID')||env('WAYFORWARD_WABA_ID')||env('WF_COEXISTENCE_WABA_ID'),phone=env('WHATSAPP_PHONE_NUMBER_ID')||env('WF_COEXISTENCE_PHONE_ID');let n=0;for(const e of list(payload?.entry))for(const c of list(e.changes)){const v=c.value||{};if(!waba||!phone||String(e.id)!==waba||String(v.metadata?.phone_number_id)!==phone)continue;for(const [kind,items] of [['incoming',v.messages],['echo',v.message_echoes],['status',v.statuses]])for(const m of list(items)){if(!selected(kind==='incoming'?m.from:kind==='echo'?m.to:m.recipient_id))continue;const mid=id(m.id);if(!mid||++n>50)continue;const [rows]=await pool.execute('SELECT id,direction,delivery_status,created_at,updated_at FROM whatsapp_messages WHERE wa_message_id=? AND mobile=? LIMIT 1',[mid,target()]);const r=rows[0];emit(stage,{field:token(c.field),kind,wamid:mid,peerSuffix:mask(target()),type:token(m.type),eventStatus:status(m.status),eventTimestamp:time(m.timestamp),readStatus:status(m.read_status),isRead:typeof m.is_read==='boolean'?m.is_read:null,readAt:time(m.read_at),db:r?{id:r.id,direction:token(r.direction),deliveryStatus:status(r.delivery_status),createdAt:r.created_at,updatedAt:r.updated_at}:null},logger);}}}
+const last=new Map();
+export function traceScreen(stage,rows,logger=console.info){if(!active()||!/^\d{8,15}$/.test(target()))return;const data=list(rows).filter(r=>selected(r.mobile)).slice(-15).map(r=>({wamid:id(r.wa_message_id||r.last_wa_message_id),id:r.id||r.latest_id,direction:token(r.direction||r.last_direction),deliveryStatus:status(r.delivery_status||r.last_delivery_status),crmUnread:r.crm_unread??r.unread??null,mobileReadStatus:status(r.mobile_read_status||r.last_mobile_read_status),metaHistoryRead:status(r.meta_history_read_status||r.last_meta_history_read_status),mobileAnswered:r.mobile_answered??null,createdAt:r.created_at||r.last_at}));const key=stage+':'+target();const now=Date.now();const digest=createHash('sha256').update(JSON.stringify(data)).digest('hex');const prev=last.get(key);if(prev&&prev.digest===digest&&now-prev.at<15000)return;if(last.size>20)last.clear();last.set(key,{digest,at:now});emit(stage,{peerSuffix:mask(target()),rows:data},logger);}

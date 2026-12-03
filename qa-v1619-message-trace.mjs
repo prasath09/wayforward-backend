@@ -1,0 +1,9 @@
+import assert from 'node:assert/strict';
+import {traceIngress,traceWebhookRows,traceScreen} from './wayforward-message-trace.js';
+Object.assign(process.env,{WF_MESSAGE_TRACE:'true',WF_MESSAGE_TRACE_MOBILE:'919000000001',WHATSAPP_WABA_ID:'123',WHATSAPP_PHONE_NUMBER_ID:'456'});
+const logs=[];const log=(tag,x)=>logs.push(JSON.parse(x));let calls=0;
+const pool={execute:async(sql,args)=>{calls++;assert.deepEqual(args,['wamid.TEST','919000000001']);return [[{id:1,direction:'inbound',delivery_status:'received'}]];}};
+const event={entry:[{id:'123',changes:[{field:'messages',value:{metadata:{phone_number_id:'456'},messages:[{id:'wamid.TEST',from:'919000000001',type:'text',text:{body:'PRIVATE_OTP'},timestamp:'1234'},{id:'wamid.OTHER',from:'919000000002'}]}}]}]};
+traceIngress(event,log);await traceWebhookRows(pool,event,'WEBHOOK_PERSISTED',log);assert.equal(calls,1);assert.equal(logs[1].db.deliveryStatus,'received');assert.equal(logs[1].wamid,'wamid.TEST');assert(!JSON.stringify(logs).includes('PRIVATE_OTP'));assert(!JSON.stringify(logs).includes('919000000001'));assert(!JSON.stringify(logs).includes('wamid.OTHER'));
+const rows=[{mobile:'919000000001',wa_message_id:'wamid.TEST',mobile_read_status:'UNKNOWN',crm_unread:1,body_text:'PRIVATE_OTP'}];traceScreen('THREAD_REFRESH',rows,log);traceScreen('THREAD_REFRESH',rows,log);assert.equal(logs.length,3);assert.equal(logs[2].rows[0].mobileReadStatus,'unknown');traceScreen('THREAD_REFRESH',[{...rows[0],crm_unread:0}],log);assert.equal(logs.length,4);assert(!JSON.stringify(logs).includes('PRIVATE_OTP'));
+process.env.WF_MESSAGE_TRACE='false';traceIngress(event,log);await traceWebhookRows(pool,event,'WEBHOOK_PERSISTED',log);traceScreen('INBOX_REFRESH',rows,log);assert.equal(logs.length,4);console.log('PASS targeted event, database correlation, screen trace, deduplication, change detection, privacy and disabled mode');

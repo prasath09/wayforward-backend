@@ -1,3 +1,5 @@
+import {metaMessageFetch,traceFullWebhook,traceFullScreen} from './wayforward-meta-full-trace.js';
+import {traceScreen} from './wayforward-message-trace.js';
 import {messagingMode,isTest,messagingEnabled,recipientAllowed,recipientError,windowOpen,serviceReplyAllowed} from './wayforward-messaging-mode.js';
 import {ensureReadReconciliation,unread,readColumns,historyRead} from './wayforward-read-reconciliation.js';
 import {installCoexistence} from './wayforward-coexistence.js';
@@ -307,6 +309,7 @@ export function installWayforwardCRM(app,pool){
     (SELECT x.wa_message_id FROM whatsapp_messages x WHERE x.mobile=m.mobile ORDER BY x.created_at DESC,x.id DESC LIMIT 1) last_wa_message_id,
     (SELECT CASE WHEN x.direction='inbound' AND ${historyRead('x')} THEN 'READ' ELSE 'UNKNOWN' END FROM whatsapp_messages x WHERE x.mobile=m.mobile ORDER BY x.created_at DESC,x.id DESC LIMIT 1) last_meta_history_read_status,
     'UNKNOWN' last_mobile_read_status,
+    (SELECT x.delivery_status FROM whatsapp_messages x WHERE x.mobile=m.mobile ORDER BY x.created_at DESC,x.id DESC LIMIT 1) last_delivery_status,
     COALESCE(w.client_name,'') client_name,COALESCE(w.service,'') service,
     COALESCE(w.assigned_to,'') assigned_to,COALESCE(w.stage,'ENQUIRY') stage,
     COALESCE(w.conversation_state,'OPEN') conversation_state,
@@ -314,6 +317,7 @@ export function installWayforwardCRM(app,pool){
     FROM whatsapp_messages m LEFT JOIN wf_clients w ON w.mobile=m.mobile
     GROUP BY m.mobile,w.client_name,w.service,w.assigned_to,w.stage,w.conversation_state,w.next_followup,w.last_read_id
     ORDER BY last_at DESC,latest_id DESC LIMIT 200`);
+   try { traceFullScreen('INBOX_REFRESH',rows); traceScreen('INBOX_REFRESH',rows); } catch { console.warn('[WF MSG TRACE] inbox_trace_failed'); }
    res.json({ok:true,rows});
   }catch(e){error(res,e,'Could not list Wayforward conversations.');}
  });
@@ -325,6 +329,7 @@ export function installWayforwardCRM(app,pool){
    const [notes]=await pool.execute('SELECT id,note_text,author,created_at FROM wf_internal_notes WHERE mobile=? ORDER BY id DESC LIMIT 50',[mobile]);
    const [[client]]=await pool.execute('SELECT * FROM wf_clients WHERE mobile=?',[mobile]);
    const [[last]]=await pool.execute("SELECT MAX(created_at) last_at FROM whatsapp_messages WHERE mobile=? AND direction='inbound'",[mobile]);
+   try { traceFullScreen('THREAD_REFRESH',rows.slice().reverse()); traceScreen('THREAD_REFRESH',rows.slice().reverse()); } catch { console.warn('[WF MSG TRACE] thread_trace_failed'); }
    res.json({ok:true,rows:rows.reverse(),notes:notes.reverse(),client:client||null,canReply:windowOpen(last?.last_at)});
   }catch(e){error(res,e,'Could not load Wayforward conversation.');}
  });
@@ -523,7 +528,7 @@ export function installWayforwardCRM(app,pool){
    if(!/^\d+$/.test(phone))return res.status(503).json({ok:false,message:'WhatsApp sender is missing.'});
    const components=params.length?[{type:'body',parameters:params.map(text=>({type:'text',text:text.trim()}))}]:undefined;
    const payload={messaging_product:'whatsapp',to:mobile,type:'template',template:{name,language:{code:language},...(components?{components}:{})}};
-   const r=await fetch(`https://graph.facebook.com/${config.version}/${phone}/messages`,{method:'POST',headers:{Authorization:`Bearer ${config.token}`,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
+   const r=await metaMessageFetch(`https://graph.facebook.com/${config.version}/${phone}/messages`,{method:'POST',headers:{Authorization:`Bearer ${config.token}`,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
    const j=await r.json().catch(()=>({}));
    if(!r.ok)return res.status(502).json({ok:false,message:'Meta rejected the template.',metaError:String(j?.error?.message||'Unknown error').slice(0,250)});
    const messageId=j?.messages?.[0]?.id;
@@ -554,7 +559,7 @@ export function installWayforwardCRM(app,pool){
    const [[last]]=await pool.execute("SELECT MAX(created_at) last_at FROM whatsapp_messages WHERE mobile=? AND direction='inbound'",[mobile]);
    if(!windowOpen(last?.last_at))return res.status(409).json({ok:false,message:'Customer-service window expired. Ask the recipient to message first; use an approved template if available.'});
    if(!await serviceReplyAllowed(pool,mobile,last?.last_at))return res.status(403).json({ok:false,message:'Customer has declined or withdrawn communication consent, or the reply is no longer eligible.'});
-   const r=await fetch(`https://graph.facebook.com/${version}/${phone}/messages`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:mobile,type:'text',text:{preview_url:false,body}}),signal:AbortSignal.timeout(15000)});
+   const r=await metaMessageFetch(`https://graph.facebook.com/${version}/${phone}/messages`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:mobile,type:'text',text:{preview_url:false,body}}),signal:AbortSignal.timeout(15000)});
    const json=await r.json().catch(()=>({}));
    if(!r.ok)return res.status(502).json({ok:false,message:'Meta rejected the reply.',metaError:json?.error?.message||'Unknown Meta error'});
    const id=json?.messages?.[0]?.id;if(!id)return res.status(502).json({ok:false,message:'Meta did not return message ID.'});

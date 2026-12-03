@@ -1,3 +1,4 @@
+import {metaMessageFetch,traceFullWebhook,traceFullScreen} from './wayforward-meta-full-trace.js';
 import {recipientAllowed,recipientError,windowOpen,serviceReplyAllowed} from './wayforward-messaging-mode.js';
 import crypto from 'node:crypto';
 import {communicationScope} from './wayforward-communication-policy.js';
@@ -33,7 +34,7 @@ export function installMediaSend(app,pool,auth,origin,testOnly){
    if(!windowOpen(latest?.last_at))return fail(res,409,'Customer-service window expired before attachment send.');
    if(!await serviceReplyAllowed(pool,mobile,latest?.last_at))return fail(res,403,'Customer consent or reply eligibility changed before attachment send.');
    const media={id:metaId,...(f.type==='document'?{filename:f.filename}:{}),...(f.caption?{caption:f.caption}:{})};
-   const r=await fetch(root+'/messages',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:mobile,type:f.type,[f.type]:media}),redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>({}));
+   const r=await metaMessageFetch(root+'/messages',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to:mobile,type:f.type,[f.type]:media}),redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json().catch(()=>({}));
    if(!r.ok)return fail(res,502,'Meta rejected attachment: '+String(j.error?.message||'Unknown API error').slice(0,300));sentId=j.messages?.[0]?.id;
    if(!sentId)return fail(res,502,'Meta returned no message ID. Check WhatsApp before retrying.');
    const conn=await pool.getConnection();try{await conn.beginTransaction();await conn.execute("INSERT INTO whatsapp_messages(wa_message_id,direction,mobile,message_type,body_text,delivery_status) VALUES (?,'outbound',?,?,?,'accepted') ON DUPLICATE KEY UPDATE wa_message_id=wa_message_id",[sentId,mobile,f.type,f.caption||null]);

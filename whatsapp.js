@@ -1,3 +1,5 @@
+import {metaMessageFetch,traceFullWebhook,traceFullScreen} from './wayforward-meta-full-trace.js';
+import {traceIngress,traceWebhookRows} from './wayforward-message-trace.js';
 import {observeReadDiagnostics} from './wayforward-read-diagnostics.js';
 import {captureCoexistence} from './wayforward-coexistence.js';
 import {captureMedia} from './wayforward-phase4d.js';
@@ -114,7 +116,9 @@ export function installWhatsApp(app,pool) {
       // Message IDs are unique, so duplicate webhook retries are safe.
       // Do not mark a webhook processed before its messages are persisted.
       try { observeReadDiagnostics(payload); } catch { console.warn('[WF READ DIAG] observer_failed'); }
+      try { traceFullWebhook(payload); traceIngress(payload); } catch { console.warn('[WF MSG TRACE] ingress_trace_failed'); }
       await handleWebhook(pool,payload);
+      try { await traceWebhookRows(pool,payload,'WEBHOOK_PERSISTED'); } catch { console.warn('[WF MSG TRACE] database_trace_failed'); }
       res.sendStatus(200);
     } catch(e) { console.error('WhatsApp webhook failed:',e.code||'UNKNOWN'); res.sendStatus(500); }
   });
@@ -136,7 +140,7 @@ export function installWhatsApp(app,pool) {
     const version=env('WHATSAPP_GRAPH_VERSION')||'v25.0';
     if(!/^v\d+\.\d+$/.test(version))return res.status(400).json({ok:false,message:'Invalid WHATSAPP_GRAPH_VERSION.'});
     try {
-      const response=await fetch(`https://graph.facebook.com/${version}/${phoneId}/messages`,{
+      const response=await metaMessageFetch(`https://graph.facebook.com/${version}/${phoneId}/messages`,{
         method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
         body:JSON.stringify({messaging_product:'whatsapp',to:phone,type:'template',template:{name:'hello_world',language:{code:'en_US'}}}),
         signal:AbortSignal.timeout(15000)

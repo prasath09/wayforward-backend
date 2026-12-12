@@ -1,0 +1,14 @@
+// Small dependency-free, single-page PDF for English fee statements and receipts.
+// Use INR (not a rupee glyph); preserve exact Unicode client names in the CRM ledger.
+export const inr=p=>'INR '+(Number(p)/100).toFixed(2);
+const ascii=v=>String(v??'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7e]/g,'?');
+const pdfText=v=>ascii(v).replace(/[\\()]/g,'\\$&');
+export function billingPdf(title,lines){
+ const wrapped=[];for(const line of lines){const clean=ascii(line);if(!clean){wrapped.push('');continue;}for(let i=0;i<clean.length;i+=86)wrapped.push(clean.slice(i,i+86));}
+ if(wrapped.length>32)throw Error('PDF details too long');
+ const stream=['0.09 0.22 0.37 rg','BT /F1 21 Tf 44 790 Td (WAYFORWARD CONSULTANCY) Tj ET','0.1 0.1 0.1 rg',`BT /F1 17 Tf 44 750 Td (${pdfText(title)}) Tj ET`,'0.65 0.72 0.8 RG 44 733 m 551 733 l S','BT /F1 11 Tf 44 708 Td 18 TL',...wrapped.map((line,i)=>(i?'T* ':'')+`(${pdfText(line)}) Tj`),'ET','BT /F1 9 Tf 44 55 Td (Computer-generated document. Refer to CRM ledger for verification.) Tj ET'].join('\n');
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`];
+ let pdf='%PDF-1.4\n',offsets=[0];for(const [i,obj] of objects.entries()){offsets.push(Buffer.byteLength(pdf));pdf+=`${i+1} 0 obj\n${obj}\nendobj\n`;}const xref=Buffer.byteLength(pdf);pdf+=`xref\n0 ${offsets.length}\n0000000000 65535 f \n`+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;return Buffer.from(pdf,'ascii');
+}
+export function billPdf(b,name){return billingPdf('Professional fee statement', ['Not a statutory tax invoice.','Invoice reference: '+b.invoice_no,'Client: '+name,'WhatsApp: +'+b.mobile,'Bill date: '+b.bill_day,'Due date: '+b.due_day,'','Service: '+b.description,'Professional fee: '+inr(b.fee_paise),'GST recorded: '+inr(b.gst_paise),'Other charges: '+inr(b.other_paise),'Total billed: '+inr(b.total_paise)]);}
+export function receiptPdf(b,p,name,paid){return billingPdf('Payment receipt', ['Receipt no: WF-R-'+p.id,'Receipt date: '+p.receipt_day,'Invoice reference: '+b.invoice_no,'Client: '+name,'WhatsApp: +'+(b.mobile||''),'','Bill total: '+inr(b.total_paise),'Payment acknowledged: '+inr(p.amount_paise),'Payment mode: '+p.mode,'Transaction reference: '+(p.reference_no||'Not recorded'),'Total received through this receipt: '+inr(paid),'Outstanding after this receipt: '+inr(Number(b.total_paise)-paid),'Verified by: '+p.actor,'','Thank you for your payment.']);}

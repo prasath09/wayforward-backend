@@ -32,7 +32,7 @@ var WF_API_ORIGIN = String(window.WAYFORWARD_API_ORIGIN || '').replace(/\/$/, ''
   if(r.client_type&&!Array.from(el('wfmType').options).some(o=>o.value===r.client_type))el('wfmType').add(new Option(r.client_type,r.client_type));for(const [k,v] of Object.entries(f))if(el(k))el(k).value=v??'';
   el('wfmFormHeading').textContent='Client Master · '+(r.client_code||'#'+r.id);el('wfmFormSource').textContent='Existing client';
   el('wfmLinkBox').hidden=true;message('Linked WhatsApp: '+(r.linked_mobiles||'None yet'));
-  const shared=el('wfSharedMaster');shared.hidden=!admin();shared.onclick=()=>window.open('https://prasath09.github.io/wayforward-main-crm/?client='+encodeURIComponent(r.id),'_blank','noopener');
+  const shared=el('wfSharedMaster');shared.hidden=!admin();shared.onclick=()=>window.open(window.WAYFORWARD_MAIN_CRM_URL+'?client='+encodeURIComponent(r.id),'_blank','noopener');
   clean();if(state.view!=='master')switchView('master');
  }
  function snapshot(){return JSON.stringify([...el('wfmForm').querySelectorAll('input,select,textarea')].map(x=>x.value));}

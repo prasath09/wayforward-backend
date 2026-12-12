@@ -25,6 +25,7 @@ queries=[];await captureMedia(db,{type:'document',id:'wamid.inbound',document:{i
 console.log('PASS mocked Meta upload/send, private storage, reply audit, allowlist, partner/employee scope, window, quota, Meta failures and inbound capture');
 
 process.env.WHATSAPP_MODE='production';process.env.WHATSAPP_TEST_RECIPIENTS='';mode='ok';requests=[];assert.equal((await run()).body.ok,true);assert.equal(requests.length,2);
-for(const m of ['noConsent','revoked']){mode=m;requests=[];assert.equal((await run()).code,403);assert.equal(requests.length,0);}
+mode='noConsent';requests=[];assert.equal((await run()).code,200);assert.equal(requests.length,2);
+for(const m of ['revoked']){mode=m;requests=[];assert.equal((await run()).code,403);assert.equal(requests.length,0);}
 mode='withdrawAfterUpload';requests=[];assert.equal((await run()).code,403);assert.equal(requests.length,1);
-console.log('PASS production attachment route: no test allowlist, missing/revoked consent blocked, consent rechecked after upload');
+console.log('PASS production attachment route: no test allowlist, missing consent allowed only for open service reply, revoked consent blocked, consent rechecked after upload');

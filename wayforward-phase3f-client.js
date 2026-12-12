@@ -25,7 +25,7 @@ var WF_API_ORIGIN = String(window.WAYFORWARD_API_ORIGIN || '').replace(/\/$/, ''
    $('wf3fClientType').value=data.details.client_type||'INDIVIDUAL';
    $('wf3fEmail').value=data.details.email||'';$('wf3fAddress').value=data.details.address||'';
    const shared=$('wfSharedProfile'), permanent=$('wfPermanentDetails');
-   shared.hidden=!master||!isAdmin();shared.onclick=()=>window.open('https://prasath09.github.io/wayforward-main-crm/?client='+encodeURIComponent(master.id),'_blank','noopener');
+   shared.hidden=!master||!isAdmin();shared.onclick=()=>window.open(window.WAYFORWARD_MAIN_CRM_URL+'?client='+encodeURIComponent(master.id),'_blank','noopener');
    $('clientForm').dataset.masterId=master?.id||'';
    permanent.replaceChildren();
    if(master){for(const [label,value] of [['Client code',master.client_code],['Client name',master.client_name],['Client type',data.details.client_type],['Primary mobile',master.primary_mobile],['Email',data.details.email],['Address',data.details.address],...(isAdmin()?[['PAN',master.pan],['GSTIN',master.gstin],['TAN',master.tan],['Remarks',master.remarks]]:[])]){const line=text(permanent,'p','');text(line,'strong',label+': ');text(line,'span',value||'Not recorded');}}

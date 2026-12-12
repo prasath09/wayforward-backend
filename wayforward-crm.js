@@ -251,7 +251,7 @@ export function installWayforwardCRM(app,pool){
  installMainAutomation(app,pool,postOrigin);
  installMainFinance(app,pool,postOrigin,testOnly);
  app.get(base+'/inbox/hr-attendance.js',(_req,res)=>serve(res,'wayforward-hr-attendance-client.js','application/javascript'));
- installWayforwardBilling(app,pool,auth,postOrigin,testOnly,async()=>{await ensurePhase2CD(pool);await ensurePhase3(pool);});
+ installWayforwardBilling(app,pool,auth,postOrigin,testOnly,async()=>{await ensurePhase2CD(pool);await ensurePhase3(pool);},approvedTemplates);
  installWayforwardPhase3(app,pool,postOrigin);
  installWayforwardPhase3F(app,pool,postOrigin);
  installWayforwardMaster(app,pool,postOrigin);
@@ -265,6 +265,8 @@ export function installWayforwardCRM(app,pool){
  app.get(base+'/inbox/notification-inbox.css',(_req,res)=>serve(res,'notification-inbox.css','text/css'));
  app.get(base+'/inbox/phase4c.js',(_req,res)=>serve(res,'wayforward-phase4c-client.js','application/javascript'));
  app.get(base+'/inbox',(_req,res)=>serve(res,'wayforward-inbox.html','html'));
+ app.get(base+'/inbox/collections.js',(_req,res)=>serve(res,'wayforward-collections-ui.js','application/javascript'));
+ app.get(base+'/inbox/media-monitor.js',(_req,res)=>serve(res,'wayforward-media-monitor.js','application/javascript'));
  app.get(base+'/inbox/billing.js',(_req,res)=>serve(res,'wayforward-billing-client.js','application/javascript'));
  app.get(base+'/inbox/client.js',(_req,res)=>serve(res,'wayforward-inbox-client.js','application/javascript'));
  app.get(base+'/inbox/phase3.js',(_req,res)=>serve(res,'wayforward-phase3-client.js','application/javascript'));
@@ -325,7 +327,7 @@ export function installWayforwardCRM(app,pool){
   const mobile=digits(req.params.mobile);if(!okMobile(mobile))return res.status(400).json({ok:false,message:'Invalid mobile.'});
   try{await ensureSchema(pool);
    await ensure4D(pool);await ensure4C(pool);await ensurePhase3F(pool);await ensureReadReconciliation(pool);
-   const [rows]=await pool.execute(`SELECT ${readColumns('m','w')},m.id,m.direction,m.mobile,m.message_type,m.body_text,m.delivery_status,m.created_at,a.source message_source,f.id media_id,f.filename media_filename,f.mime media_mime,f.status media_status,f.byte_size media_byte_size FROM whatsapp_messages m LEFT JOIN wf_clients w ON w.mobile=m.mobile LEFT JOIN wf_reply_audit a ON a.wa_message_id=m.wa_message_id COLLATE utf8mb4_bin AND a.mobile=m.mobile LEFT JOIN wf_media4d f ON f.wa_message_id=m.wa_message_id COLLATE utf8mb4_bin WHERE m.mobile=? ORDER BY m.created_at DESC,m.id DESC LIMIT 150`,[mobile]);
+   const [rows]=await pool.execute(`SELECT ${readColumns('m','w')},m.id,m.direction,m.mobile,m.message_type,m.body_text,m.delivery_status,m.created_at,a.source message_source,f.id media_id,f.filename media_filename,f.mime media_mime,f.status media_status,f.byte_size media_byte_size,f.error_detail media_error_detail,f.attempts media_attempts FROM whatsapp_messages m LEFT JOIN wf_clients w ON w.mobile=m.mobile LEFT JOIN wf_reply_audit a ON a.wa_message_id=m.wa_message_id COLLATE utf8mb4_bin AND a.mobile=m.mobile LEFT JOIN wf_media4d f ON f.wa_message_id=m.wa_message_id COLLATE utf8mb4_bin WHERE m.mobile=? ORDER BY m.created_at DESC,m.id DESC LIMIT 150`,[mobile]);
    const [notes]=await pool.execute('SELECT id,note_text,author,created_at FROM wf_internal_notes WHERE mobile=? ORDER BY id DESC LIMIT 50',[mobile]);
    const [[client]]=await pool.execute('SELECT * FROM wf_clients WHERE mobile=?',[mobile]);
    const [[last]]=await pool.execute("SELECT MAX(created_at) last_at FROM whatsapp_messages WHERE mobile=? AND direction='inbound'",[mobile]);
